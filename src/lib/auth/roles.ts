@@ -12,3 +12,24 @@
 export function canConfigure(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin";
 }
+
+export function isDoctor(role: string | null | undefined): boolean {
+  return role === "doctor";
+}
+
+export function isStaff(role: string | null | undefined): boolean {
+  return Boolean(role) && role !== "doctor";
+}
+
+export function roleLabel(role: string | null | undefined): string {
+  switch (role) {
+    case "owner":
+      return "Propietario";
+    case "admin":
+      return "Administrador";
+    case "doctor":
+      return "Doctor";
+    default:
+      return "Equipo";
+  }
+}

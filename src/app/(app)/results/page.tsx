@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSessionOrNull } from "@/lib/auth/session";
+import { guardStaffPage } from "@/server/auth/doctor";
 import { todayInTz } from "@/lib/time/slots";
 import { getBranding } from "@/server/branding";
 import { agendaEnabled } from "@/server/agenda/flag";
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  * equivocados, y los atajos del rango no coincidirían con los del servidor.
  */
 export default async function ResultsPage() {
+  await guardStaffPage();
   // El layout ya manda al login sin sesión; esto es por si la página se
   // resuelve primero.
   const session = await getSessionOrNull();

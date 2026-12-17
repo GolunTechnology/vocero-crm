@@ -2,11 +2,13 @@ import { InboxClient } from "@/components/inbox/inbox-client";
 import { canConfigure } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { CHANNEL_ORDER } from "@/lib/channels";
+import { guardStaffPage } from "@/server/auth/doctor";
 import { enabledChannels } from "@/server/channels/enabled";
 
 export const dynamic = "force-dynamic";
 
 export default async function InboxPage() {
+  await guardStaffPage();
   /**
    * 014 — Qué bandejas existen se decide en el servidor, no mirando los datos.
    * Si se dedujera de las conversaciones cargadas, la marca de canal aparecería

@@ -1,5 +1,6 @@
 import { conSesion } from "@/server/http/compartido";
 import { apiError, parseBody } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import {
   AiCredentialError,
   deleteAiCredential,
@@ -20,10 +21,14 @@ import {
  */
 
 export const GET = conSesion(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   return Response.json(await vistaAjustesIa(session.organizationId));
 });
 
 export const PUT = conSesion(async (session, req: Request) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const body = await parseBody(req, aiSettingsPutSchema);
   if (!body.ok) return body.response;
 
@@ -45,6 +50,8 @@ export const PUT = conSesion(async (session, req: Request) => {
 });
 
 export const DELETE = conSesion(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   await deleteAiCredential(session.organizationId);
   return Response.json(await vistaAjustesIa(session.organizationId));
 });

@@ -20,6 +20,7 @@ import type { Branding } from "@/lib/branding";
 import type { Apariencia } from "@/lib/temas";
 import { cn, initials } from "@/lib/utils";
 import { appNavGroups, isNavActive, SETTINGS_ITEM, type NavItem } from "@/lib/nav";
+import { isDoctor, roleLabel } from "@/lib/auth/roles";
 import { signOut } from "@/lib/auth/client";
 import { useEvents } from "@/components/use-events";
 import {
@@ -104,6 +105,7 @@ export function AppNav({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const doctor = isDoctor(role);
   const [unread, setUnread] = useState(0);
   // 045 — Chats con algo sin leer: es lo que WhatsApp cuenta en la pestaña.
   const [chats, setChats] = useState(0);
@@ -118,28 +120,29 @@ export function AppNav({
   }, []);
 
   const pedirLista = useCallback(async () => {
+    if (doctor) return null;
     const res = await fetch("/api/conversations").catch(() => null);
     if (!res?.ok) return null;
     const data = (await res.json()) as { conversations: ConversacionDeLista[] };
     contar(data.conversations);
     return data.conversations;
-  }, [contar]);
+  }, [contar, doctor]);
 
   // 064 — Con la Bandeja abierta, el contador sale de la lista que ella ya
   // trajo: el menú no pide otra. Fuera de la Bandeja pide la suya, y las
   // recargas seguidas se juntan en una.
   const pedirJunta = useMemo(() => unaALaVez(pedirLista), [pedirLista]);
   const refetchUnread = useCallback(
-    () => (bandejaMontada() ? Promise.resolve(null) : pedirJunta()),
-    [pedirJunta]
+    () => (doctor || bandejaMontada() ? Promise.resolve(null) : pedirJunta()),
+    [doctor, pedirJunta]
   );
 
   useEffect(() => alPublicarLista(contar), [contar]);
   // Al salir de la Bandeja, el contador vuelve a depender del menú.
   useEffect(() => alDesmontarBandeja(() => void pedirLista()), [pedirLista]);
   useEffect(() => {
-    if (!bandejaMontada()) void pedirLista();
-  }, [pedirLista]);
+    if (!doctor && !bandejaMontada()) void pedirLista();
+  }, [doctor, pedirLista]);
 
   useEffect(() => setSonido(sonidoActivado()), []);
 
@@ -147,11 +150,12 @@ export function AppNav({
   // real fuera de la Bandeja (ella relee la suya al reconectar). Solo con la
   // página al frente: una pestaña olvidada no consulta nada.
   useEffect(() => {
+    if (doctor) return;
     const t = setInterval(() => {
       if (document.visibilityState === "visible") void refetchUnread();
     }, RESPALDO_MS);
     return () => clearInterval(t);
-  }, [refetchUnread]);
+  }, [doctor, refetchUnread]);
 
   useDesbloquearAudio();
   useTituloNoLeidos(chats);
@@ -171,6 +175,7 @@ export function AppNav({
 
   useEvents({
     onMessageNew: async ({ conversationId, message }) => {
+      if (doctor) return;
       const m = message as Parameters<typeof cuerpoAviso>[0] & { direction?: string };
       if (debeSonar({ direction: m.direction, conversationId })) reproducirAviso();
       // 056 · D2 — Se decide ANTES de releer la lista: lo que cuenta es si el
@@ -357,7 +362,7 @@ export function AppNav({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold">{userName}</span>
           <span className="block truncate text-[11px] text-text-3">
-            {role === "owner" ? "Propietario" : "Equipo"} · En línea
+            {roleLabel(role)} · En línea
           </span>
         </span>
         <span className="flex shrink-0 items-center">
@@ -513,7 +518,7 @@ function Riel({
               <div className="px-2.5 pb-1.5 pt-1">
                 <p className="truncate text-[14px] font-semibold">{userName}</p>
                 <p className="text-[12px] text-text-3">
-                  {role === "owner" ? "Propietario" : "Equipo"} · En línea
+                  {roleLabel(role)} · En línea
                 </p>
               </div>
               <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[13.5px] text-text-2">

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import {
   channelDisabledResponse,
   isChannelEnabled,
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 
 /** 022 — Estado de la conexión de TikTok (la llave nunca sale entera). */
 export const GET = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   if (!isChannelEnabled("tiktok")) return channelDisabledResponse();
   const creds = await getTiktokCredentialsByOrg(session.organizationId);
   if (!creds) return Response.json({ connection: null });

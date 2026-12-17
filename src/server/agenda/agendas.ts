@@ -51,6 +51,7 @@ export type Agenda = {
   connector: ConnectorId;
   meetingLink: string | null;
   googleCalendarId: string | null;
+  userId: string | null;
   active: boolean;
   isDefault: boolean;
   sortOrder: number;
@@ -71,6 +72,7 @@ export type AgendaInput = {
   connector?: string;
   meetingLink?: string | null;
   googleCalendarId?: string | null;
+  userId?: string | null;
   active?: boolean;
 };
 
@@ -251,6 +253,7 @@ function rowToAgenda(row: typeof schema.agenda.$inferSelect): Agenda {
     connector: isConnectorId(row.connector) ? row.connector : DEFAULT_CONNECTOR,
     meetingLink: row.meetingLink,
     googleCalendarId: row.googleCalendarId,
+    userId: row.userId ?? null,
     active: row.active,
     isDefault: row.isDefault,
     sortOrder: row.sortOrder,
@@ -287,6 +290,26 @@ export async function getAgendaById(
         schema.agenda.organizationId,
         organizationId,
         eq(schema.agenda.id, id)
+      )
+    )
+    .limit(1);
+
+  return rows[0] ? rowToAgenda(rows[0]) : null;
+}
+
+export async function getAgendaByUserId(
+  organizationId: string,
+  userId: string
+): Promise<Agenda | null> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(schema.agenda)
+    .where(
+      scoped(
+        schema.agenda.organizationId,
+        organizationId,
+        eq(schema.agenda.userId, userId)
       )
     )
     .limit(1);
@@ -338,10 +361,43 @@ export async function updateAgenda(
 
   const fields = validateAgendaFields(input, current);
   const db = getDb();
+
+  let nextUserId: string | null | undefined;
+  if (input.userId !== undefined) {
+    const trimmedUser = input.userId?.trim() || null;
+    if (trimmedUser) {
+      const [memberRow] = await db
+        .select({ id: schema.member.id })
+        .from(schema.member)
+        .where(
+          and(
+            eq(schema.member.organizationId, organizationId),
+            eq(schema.member.userId, trimmedUser)
+          )
+        )
+        .limit(1);
+      if (!memberRow) {
+        throw new AgendaError(
+          "invalid",
+          "El usuario indicado no pertenece a esta organización"
+        );
+      }
+      const existingOwner = await getAgendaByUserId(organizationId, trimmedUser);
+      if (existingOwner && existingOwner.id !== id) {
+        throw new AgendaError(
+          "invalid",
+          "Ese usuario ya está asignado a otro calendario"
+        );
+      }
+    }
+    nextUserId = trimmedUser;
+  }
+
   const [updated] = await db
     .update(schema.agenda)
     .set({
       ...fields,
+      ...(nextUserId !== undefined ? { userId: nextUserId } : {}),
       updatedAt: new Date(),
     })
     .where(

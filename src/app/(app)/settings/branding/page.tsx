@@ -2,12 +2,14 @@ import { BrandingClient } from "@/components/settings/branding-client";
 import { FaviconCard } from "@/components/settings/favicon-card";
 import { getBranding } from "@/server/branding";
 import { getSessionOrNull } from "@/lib/auth/session";
+import { guardStaffPage } from "@/server/auth/doctor";
 import { enabledChannels } from "@/server/channels/enabled";
 import { navKicker } from "@/lib/channels";
 
 export const dynamic = "force-dynamic";
 
 export default async function BrandingSettingsPage() {
+  await guardStaffPage("/settings/calendar");
   // La marca se lee en el servidor para que la tarjeta del icono ya pinte la
   // vista previa correcta en el primer render, sin un parpadeo del generado al
   // subido mientras un fetch del cliente va y vuelve.

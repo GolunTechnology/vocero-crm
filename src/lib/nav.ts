@@ -10,7 +10,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { canConfigure } from "@/lib/auth/roles";
+import { canConfigure, isDoctor } from "@/lib/auth/roles";
 
 /**
  * #87 — El modelo del menú, separado del componente que lo pinta.
@@ -56,6 +56,14 @@ export function appNavGroups({
   /** #86 — La guía de inicio solo para quien puede configurar. */
   role?: string | null;
 }): NavGroup[] {
+  if (isDoctor(role)) {
+    const items: NavItem[] = [];
+    if (agenda) items.push({ href: "/bookings", label: "Mis citas", icon: CalendarDays });
+    if (agenda) items.push({ href: "/settings/calendar", label: "Mi agenda", icon: Settings });
+    items.push({ href: "/agent", label: "Mi conocimiento", icon: Sparkles });
+    return [{ title: "Mi consulta", items }];
+  }
+
   const trabajo: NavItem[] = [
     { href: "/inbox", label: "Bandeja", icon: Inbox, badge: true },
     { href: "/pipeline", label: "Pipeline", icon: Kanban },
@@ -106,6 +114,7 @@ export function settingsSections({
   messenger = false,
   tiktok = false,
   api = false,
+  role,
 }: {
   agenda?: boolean;
   /** 016 — "Anuncios" existe solo con la bandera ATRIBUCION. */
@@ -118,7 +127,15 @@ export function settingsSections({
   tiktok?: boolean;
   /** 069 — "API" solo con `API_V1=on` y para quien configura. */
   api?: boolean;
+  role?: string | null;
 }): SettingsSection[] {
+  if (isDoctor(role)) {
+    const links: SettingsLink[] = [];
+    if (agenda) links.push({ href: "/settings/calendar", label: "Mi agenda" });
+    links.push({ href: "/settings/appearance", label: "Apariencia" });
+    return [{ title: "Mi perfil", links }];
+  }
+
   const canales: SettingsLink[] = [];
   // 023 — "Estado" reúne todos los canales; con WhatsApp solo no aporta nada
   // que su pantalla no diga, así que no existe (ADR-001).

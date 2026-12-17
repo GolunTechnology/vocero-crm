@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import {
   desconectarCanal,
   getCredentialsByOrg,
@@ -22,6 +23,8 @@ import {
 export const dynamic = "force-dynamic";
 
 export const GET = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const creds = await getCredentialsByOrg(session.organizationId);
   if (!creds) return Response.json({ connection: null });
   return Response.json({
@@ -60,6 +63,8 @@ const putSchema = z.object({
  * reintentar (o pegar la URL a mano, que sigue a la vista).
  */
 export const PUT = withAuth(async (session, req: Request) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const body = await parseBody(req, putSchema);
   if (!body.ok) return body.response;
 
@@ -127,6 +132,8 @@ async function resolverCuentaDeMensajes(
  * conexión. Idempotente: sin conexión responde 200 igual.
  */
 export const DELETE = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const creds = await getCredentialsByOrg(session.organizationId);
   if (creds) {
     await unregisterWebhookForNumber({

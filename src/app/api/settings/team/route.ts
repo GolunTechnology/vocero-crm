@@ -1,33 +1,56 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getAuth, runInternalSignup } from "@/lib/auth";
+import { canConfigure } from "@/lib/auth/roles";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import { getAgendaById } from "@/server/agenda/agendas";
+import { forbidDoctor } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
+
   const db = getDb();
   const members = await db
     .select({
       id: schema.member.id,
+      userId: schema.member.userId,
       role: schema.member.role,
       createdAt: schema.member.createdAt,
       name: schema.user.name,
       email: schema.user.email,
+      agendaId: schema.agenda.id,
+      agendaName: schema.agenda.name,
+      agendaColor: schema.agenda.color,
     })
     .from(schema.member)
     .innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-    .where(scoped(schema.member.organizationId, session.organizationId));
+    .leftJoin(
+      schema.agenda,
+      and(
+        eq(schema.agenda.userId, schema.member.userId),
+        eq(schema.agenda.organizationId, session.organizationId)
+      )
+    )
+    .where(scoped(schema.member.organizationId, session.organizationId))
+    .orderBy(asc(schema.member.createdAt));
+
   return Response.json({
     members: members.map((m) => ({
       id: m.id,
+      userId: m.userId,
       role: m.role,
       name: m.name,
       email: m.email,
       createdAt: m.createdAt.toISOString(),
+      agenda: m.agendaId
+        ? { id: m.agendaId, name: m.agendaName!, color: m.agendaColor! }
+        : null,
     })),
   });
 });
@@ -36,15 +59,33 @@ const createSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().email(),
   password: z.string().min(8).max(128),
+  role: z.enum(["member", "doctor"]).default("member"),
+  agendaId: z.string().trim().min(1).nullish(),
 });
 
-/** Alta de cuenta de equipo (owner only): email + contraseña temporal (FR-061). */
+/** Alta de cuenta de equipo o doctor (owner/admin): email + contraseña temporal. */
 export const POST = withAuth(async (session, req: Request) => {
-  if (session.role !== "owner") {
+  if (!canConfigure(session.role)) {
     return apiError(403, "forbidden", "Solo el propietario puede crear cuentas");
   }
   const body = await parseBody(req, createSchema);
   if (!body.ok) return body.response;
+
+  const agendaId =
+    body.data.role === "doctor" ? (body.data.agendaId ?? null) : null;
+  if (agendaId) {
+    const agenda = await getAgendaById(session.organizationId, agendaId);
+    if (!agenda) {
+      return apiError(404, "not_found", "Calendario no encontrado");
+    }
+    if (agenda.userId) {
+      return apiError(
+        409,
+        "agenda_assigned",
+        "Ese calendario ya tiene una cuenta asignada"
+      );
+    }
+  }
 
   const auth = getAuth();
   let newUserId: string;
@@ -69,15 +110,37 @@ export const POST = withAuth(async (session, req: Request) => {
   }
 
   const db = getDb();
-  await db
-    .insert(schema.member)
-    .values({
-      id: newId("member"),
-      organizationId: session.organizationId,
-      userId: newUserId,
-      role: "member",
-    })
-    .onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(schema.member)
+      .values({
+        id: newId("member"),
+        organizationId: session.organizationId,
+        userId: newUserId,
+        role: body.data.role,
+      })
+      .onConflictDoNothing();
 
-  return Response.json({ ok: true }, { status: 201 });
+    if (agendaId) {
+      await tx
+        .update(schema.agenda)
+        .set({ userId: newUserId, updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.agenda.organizationId, session.organizationId),
+            eq(schema.agenda.id, agendaId)
+          )
+        );
+    }
+  });
+
+  return Response.json(
+    {
+      ok: true,
+      userId: newUserId,
+      role: body.data.role,
+      agendaId,
+    },
+    { status: 201 }
+  );
 });

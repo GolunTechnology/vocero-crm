@@ -1,4 +1,5 @@
 import { apiError, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { channelsStatus } from "@/server/channels/status";
 import {
   ZERNIO_CHANNELS,
@@ -19,6 +20,8 @@ const haySociales = () => ZERNIO_CHANNELS.some((c) => isChannelEnabled(c));
  * salud de la cuenta y del webhook. Ni la llave ni el secreto salen de aquí.
  */
 export const GET = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   if (!haySociales()) return channelDisabledResponse();
   return Response.json({
     channels: await channelsStatus(session.organizationId),

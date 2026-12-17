@@ -890,6 +890,7 @@ export const agenda = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     description: text("description"),
     color: text("color").notNull().default("#2563eb"),
@@ -909,7 +910,12 @@ export const agenda = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("agenda_org_idx").on(t.organizationId, t.sortOrder)]
+  (t) => [
+    index("agenda_org_idx").on(t.organizationId, t.sortOrder),
+    uniqueIndex("agenda_org_user_uq")
+      .on(t.organizationId, t.userId)
+      .where(sql`${t.userId} IS NOT NULL`),
+  ]
 );
 
 /**

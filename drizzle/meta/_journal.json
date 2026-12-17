@@ -260,6 +260,13 @@
       "when": 1797510000000,
       "tag": "0036_booking_agenda_id",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797520000000,
+      "tag": "0037_agenda_user_id",
+      "breakpoints": true
     }
   ]
 }

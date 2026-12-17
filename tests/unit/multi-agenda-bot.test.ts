@@ -70,6 +70,7 @@ function makeAgenda(id: string, name: string, description: string): Agenda {
     connector: DEFAULT_CALENDAR_SETTINGS.connector,
     meetingLink: null,
     googleCalendarId: null,
+    userId: null,
     active: true,
     isDefault: false,
     sortOrder: 0,

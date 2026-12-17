@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
 import { TiktokClient } from "@/components/settings/tiktok-client";
+import { guardStaffPage } from "@/server/auth/doctor";
 import { isChannelEnabled } from "@/server/channels/enabled";
 
 export const dynamic = "force-dynamic";
 
-export default function TiktokSettingsPage() {
+export default async function TiktokSettingsPage() {
+  await guardStaffPage("/settings/calendar");
   // Sin el canal encendido esta pantalla no existe en esta instancia (ADR-001).
   if (!isChannelEnabled("tiktok")) notFound();
   return <TiktokClient />;

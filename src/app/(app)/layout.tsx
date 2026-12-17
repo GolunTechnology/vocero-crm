@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { getSessionOrNull } from "@/lib/auth/session";
+import { isDoctor } from "@/lib/auth/roles";
 import { leerSesion } from "@/lib/auth/leer-sesion";
 import { aparienciaActual } from "@/server/apariencia";
 import { getBranding } from "@/server/branding";
@@ -19,6 +20,7 @@ export default async function AppLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   const session = await getSessionOrNull();
   if (!session) redirect("/login");
+  const doctor = isDoctor(session.role);
   const branding = await getBranding(session.organizationId);
   const authSession = await leerSesion(await headers());
   // 062 — Para el botón de sol y luna: salta a la pareja del tema actual.
@@ -26,11 +28,13 @@ export default async function AppLayout({
   // El agente encendido y sin con qué pensar se ve desde fuera igual que un
   // bot roto. Se resuelve en el servidor y en el layout para que se vea desde
   // CUALQUIER pantalla, no solo desde el panel de un contacto (#85).
-  const aviso = await avisoIaDe(session.organizationId);
+  const aviso = doctor ? null : await avisoIaDe(session.organizationId);
   // 077 — Qué ve esta persona de «Esperando» (cintillo, aviso, sonido) se
   // resuelve aquí para que el primer pintado ya lo sepa. Vive en su cookie,
   // como la apariencia; sin ella, lo de siempre: cintillo y aviso con sonido.
-  const avisoEsperando = avisoEsperandoDeCookie((await cookies()).get(ESPERANDO_COOKIE)?.value);
+  const avisoEsperando = doctor
+    ? null
+    : avisoEsperandoDeCookie((await cookies()).get(ESPERANDO_COOKIE)?.value);
 
   return (
     <AppShell
@@ -47,8 +51,8 @@ export default async function AppLayout({
       // cliente: no puede —ni debe— leer variables de entorno.
       agenda={agendaEnabled()}
       kicker={navKicker([...enabledChannels()])}
-      aviso={<AvisoIaBanner aviso={aviso} />}
-      esperando={{ userId: session.userId, ...avisoEsperando }}
+      aviso={aviso ? <AvisoIaBanner aviso={aviso} /> : null}
+      esperando={avisoEsperando ? { userId: session.userId, ...avisoEsperando } : null}
     >
       {/* 073 — La sesión la renueva el navegador: ver `leerSesion`. */}
       <SessionKeepalive />

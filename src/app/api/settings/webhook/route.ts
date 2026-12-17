@@ -1,5 +1,6 @@
 import { apiError, withAuth } from "@/lib/api";
 import { canConfigure } from "@/lib/auth/roles";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { getEnv } from "@/lib/env";
 import { isChannelEnabled } from "@/server/channels/enabled";
 import { registerWebhookForNumber } from "@/server/whatsapp/connect";
@@ -19,7 +20,9 @@ export const dynamic = "force-dynamic";
  * viajan las tres URLs y la pantalla de cada canal enseña la suya. Las de un
  * canal apagado van en null: no existen en esta instancia (ADR-001).
  */
-export const GET = withAuth(async () => {
+export const GET = withAuth(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const env = getEnv();
   const url = webhookUrl("wa");
   return Response.json({
@@ -46,6 +49,8 @@ export const GET = withAuth(async () => {
  * recibir: solo quien administra.
  */
 export const POST = withAuth(async (session, req: Request) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   let recuperar = false;
   try {
     const cuerpo = (await req.json()) as { recuperar?: unknown } | null;
