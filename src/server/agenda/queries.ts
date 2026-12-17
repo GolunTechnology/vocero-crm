@@ -18,6 +18,7 @@ export type BookingListItem = {
   time: string;
   weekday: string;
   contact: { id: string; name: string } | null;
+  agenda: { id: string; name: string; color: string } | null;
   conversationId: string | null;
   /** Con qué conector nació la entrega de esta cita. */
   connector: string | null;
@@ -50,6 +51,9 @@ type Row = {
   booking: typeof schema.booking.$inferSelect;
   contactId: string | null;
   contactName: string | null;
+  agendaId?: string | null;
+  agendaName?: string | null;
+  agendaColor?: string | null;
 };
 
 function baseQuery() {
@@ -58,19 +62,27 @@ function baseQuery() {
       booking: schema.booking,
       contactId: schema.contact.id,
       contactName: schema.contact.name,
+      agendaId: schema.agenda.id,
+      agendaName: schema.agenda.name,
+      agendaColor: schema.agenda.color,
     })
     .from(schema.booking)
-    .leftJoin(schema.contact, eq(schema.booking.contactId, schema.contact.id));
+    .leftJoin(schema.contact, eq(schema.booking.contactId, schema.contact.id))
+    .leftJoin(schema.agenda, eq(schema.booking.agendaId, schema.agenda.id));
 }
 
 /** Las últimas 200 citas: el listado de siempre, para quien no pide rango. */
 export async function listBookings(
   organizationId: string,
-  settings?: CalendarSettings
+  settings?: CalendarSettings,
+  opts?: { agendaId?: string }
 ): Promise<BookingListItem[]> {
   const resolved = settings ?? (await getSettings(organizationId));
+  const extra = opts?.agendaId
+    ? [eq(schema.booking.agendaId, opts.agendaId)]
+    : [];
   const rows = await baseQuery()
-    .where(scoped(schema.booking.organizationId, organizationId))
+    .where(scoped(schema.booking.organizationId, organizationId, ...extra))
     .orderBy(desc(schema.booking.scheduledAt))
     .limit(LIST_LIMIT);
   return rows.map((r) => toListItem(r, resolved.timezone));
@@ -86,7 +98,8 @@ export async function listBookings(
 export async function listBookingsInRange(
   organizationId: string,
   range: DateRange,
-  settings?: CalendarSettings
+  settings?: CalendarSettings,
+  opts?: { agendaId?: string }
 ): Promise<{ bookings: BookingListItem[]; truncated: boolean }> {
   const resolved = settings ?? (await getSettings(organizationId));
   const tz = resolved.timezone;
@@ -94,13 +107,17 @@ export async function listBookingsInRange(
   const start = zonedWallClockToUtc(range.from, "00:00", tz)!;
   const end = zonedWallClockToUtc(addDaysISO(range.to, 1), "00:00", tz)!;
 
+  const extra = opts?.agendaId
+    ? [eq(schema.booking.agendaId, opts.agendaId)]
+    : [];
   const rows = await baseQuery()
     .where(
       scoped(
         schema.booking.organizationId,
         organizationId,
         gte(schema.booking.scheduledAt, new Date(start.getTime() - LOOKBACK_MS)),
-        lt(schema.booking.scheduledAt, end)
+        lt(schema.booking.scheduledAt, end),
+        ...extra
       )
     )
     .orderBy(asc(schema.booking.scheduledAt))
@@ -132,6 +149,13 @@ function toListItem(r: Row, timezone: string): BookingListItem {
     time: parts.time,
     weekday: parts.weekday,
     contact: r.contactId ? { id: r.contactId, name: r.contactName ?? "" } : null,
+    agenda: r.agendaId
+      ? {
+          id: r.agendaId,
+          name: r.agendaName ?? "",
+          color: r.agendaColor ?? "#2563eb",
+        }
+      : null,
     conversationId: r.booking.conversationId,
     connector: r.booking.connector,
     meetingLink: r.booking.meetingLink,

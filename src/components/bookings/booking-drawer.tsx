@@ -137,6 +137,16 @@ export function BookingDrawer({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
+              {b.agenda && (
+                <Badge variant="secondary" className="gap-1.5">
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: b.agenda.color }}
+                  />
+                  {b.agenda.name}
+                </Badge>
+              )}
               <Badge
                 variant={
                   b.status === "realizada"
@@ -227,6 +237,7 @@ export function BookingDrawer({
             <Reschedule
               today={today}
               busy={busy}
+              agendaId={b.agenda?.id ?? null}
               onCancel={() => setRescheduling(false)}
               onPick={async (startUtc) => {
                 if (await run({ action: "reschedule", startUtc })) {
@@ -302,11 +313,13 @@ export function BookingDrawer({
 function Reschedule({
   today,
   busy,
+  agendaId,
   onCancel,
   onPick,
 }: {
   today: string;
   busy: boolean;
+  agendaId: string | null;
   onCancel: () => void;
   onPick: (startUtc: string) => void;
 }) {
@@ -319,7 +332,8 @@ function Reschedule({
     const abort = new AbortController();
     let alive = true;
     void (async () => {
-      const res = await fetch("/api/calendar/availability", { signal: abort.signal }).catch(
+      const qs = agendaId ? `?agendaId=${encodeURIComponent(agendaId)}` : "";
+      const res = await fetch(`/api/calendar/availability${qs}`, { signal: abort.signal }).catch(
         () => null
       );
       if (!alive) return;
@@ -335,7 +349,7 @@ function Reschedule({
       alive = false;
       abort.abort();
     };
-  }, []);
+  }, [agendaId]);
 
   const days = useMemo(() => groupSlotsByDay(slots ?? []), [slots]);
   const selected = day ?? days[0]?.[0] ?? null;

@@ -25,18 +25,23 @@ export function BlockDialog({
   initialDay,
   initialTime,
   timezone,
+  agendas,
+  defaultAgendaId,
   onCancel,
   onCreated,
 }: {
   initialDay: string;
   initialTime: string;
   timezone: string;
+  agendas?: { id: string; name: string; color: string }[];
+  defaultAgendaId?: string | null;
   onCancel: () => void;
   onCreated: (day: string) => void;
 }) {
   const [day, setDay] = useState(initialDay);
   const [time, setTime] = useState(initialTime);
   const [minutes, setMinutes] = useState(60);
+  const [agendaId, setAgendaId] = useState(defaultAgendaId ?? "");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +70,7 @@ export function BlockDialog({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         kind: "block",
+        agendaId: agendaId || null,
         startUtc,
         durationMinutes: minutes,
         notes: notes.trim() || null,
@@ -134,6 +140,25 @@ export function BlockDialog({
             ))}
           </select>
         </div>
+
+        {agendas && agendas.length > 0 && (
+          <div className="space-y-1.5">
+            <Label htmlFor="bloqueo-agenda">Calendario</Label>
+            <select
+              id="bloqueo-agenda"
+              value={agendaId}
+              onChange={(e) => setAgendaId(e.target.value)}
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:border-brand focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-soft"
+            >
+              <option value="">Toda la clínica (bloqueo general)</option>
+              {agendas.map((ag) => (
+                <option key={ag.id} value={ag.id}>
+                  {ag.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <Label htmlFor="bloqueo-nota">Motivo (opcional)</Label>

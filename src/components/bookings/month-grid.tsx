@@ -96,6 +96,7 @@ export function MonthGrid({
                 <button
                   key={b.id}
                   type="button"
+                  title={b.agenda ? `${bookingTitle(b)} · ${b.agenda.name}` : bookingTitle(b)}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelect(b);
@@ -106,7 +107,15 @@ export function MonthGrid({
                     b.status === "cancelada" && "text-text-3 line-through"
                   )}
                 >
-                  <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", bookingTone(b).dot)} />
+                  <span
+                    aria-hidden
+                    className={cn("h-2 w-2 shrink-0 rounded-full", !b.agenda && bookingTone(b).dot)}
+                    style={
+                      b.agenda && b.status !== "cancelada"
+                        ? { backgroundColor: b.agenda.color }
+                        : undefined
+                    }
+                  />
                   <span className="hidden shrink-0 font-mono text-[10.5px] text-text-3 sm:inline">
                     {hhmm(startMin)}
                   </span>

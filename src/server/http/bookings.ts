@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
 import { parseRangeQuery } from "@/lib/time/calendar";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
+import { agendaToSettings, getAgendaById } from "@/server/agenda/agendas";
 import { listBookings, listBookingsInRange } from "@/server/agenda/queries";
 import { getSettings } from "@/server/agenda/settings";
 import { createBlock, createSessionBooking } from "@/server/agenda/service";
@@ -25,16 +26,31 @@ export const GET = conSesion(async (session, req: Request) => {
   const url = new URL(req.url);
   const query = parseRangeQuery(url.searchParams.get("from"), url.searchParams.get("to"));
   if (!query.ok) return apiError(422, "invalid_range", query.message);
+  const agendaId = url.searchParams.get("agendaId")?.trim() || undefined;
   if (!query.range) {
-    const bookings = await listBookings(session.organizationId);
+    const bookings = await listBookings(
+      session.organizationId,
+      undefined,
+      agendaId ? { agendaId } : undefined
+    );
     return Response.json({ bookings });
   }
 
-  const settings = await getSettings(session.organizationId);
+  let settings;
+  if (agendaId) {
+    const agenda = await getAgendaById(session.organizationId, agendaId);
+    if (!agenda) {
+      return apiError(404, "not_found", "Calendario no encontrado");
+    }
+    settings = agendaToSettings(agenda);
+  } else {
+    settings = await getSettings(session.organizationId);
+  }
   const { bookings, truncated } = await listBookingsInRange(
     session.organizationId,
     query.range,
-    settings
+    settings,
+    agendaId ? { agendaId } : undefined
   );
   return Response.json({
     bookings,
@@ -50,11 +66,13 @@ const postSchema = z.discriminatedUnion("kind", [
     kind: z.literal("session"),
     contactId: z.string().min(1),
     conversationId: z.string().min(1).nullish(),
+    agendaId: z.string().min(1).nullish(),
     startUtc: z.string().min(1),
     notes: z.string().nullish(),
   }),
   z.object({
     kind: z.literal("block"),
+    agendaId: z.string().min(1).nullish(),
     startUtc: z.string().min(1),
     durationMinutes: z.number().int().min(5).max(600),
     notes: z.string().nullish(),
@@ -80,6 +98,7 @@ export const POST = conSesion(async (session, req: Request) => {
     if (body.data.kind === "block") {
       const block = await createBlock({
         organizationId: session.organizationId,
+        agendaId: body.data.agendaId ?? null,
         startUtc: body.data.startUtc,
         durationMinutes: body.data.durationMinutes,
         notes: body.data.notes ?? null,
@@ -91,6 +110,7 @@ export const POST = conSesion(async (session, req: Request) => {
       organizationId: session.organizationId,
       contactId: body.data.contactId,
       conversationId: body.data.conversationId ?? null,
+      agendaId: body.data.agendaId ?? null,
       startUtc: body.data.startUtc,
       notes: body.data.notes ?? null,
       source: "manual",

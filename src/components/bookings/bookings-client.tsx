@@ -53,6 +53,7 @@ const TESTS_KEY = "vocero:citas:pruebas";
 /** Una ráfaga de eventos SSE (una cita y su enlace) se paga con UNA consulta. */
 const SSE_COALESCE_MS = 250;
 
+type AgendaOption = { id: string; name: string; color: string; active: boolean };
 type Loaded = { key: string; bookings: Booking[]; truncated: boolean };
 
 function readPref(key: string): string | null {
@@ -93,6 +94,8 @@ export function BookingsClient({
   const [listTo, setListTo] = useState<string | null>(initialListTo);
   const [timezone, setTimezone] = useState(initialTimezone);
   const [weeklyHours, setWeeklyHours] = useState(initialWeeklyHours);
+  const [agendas, setAgendas] = useState<AgendaOption[]>([]);
+  const [selectedAgendaId, setSelectedAgendaId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -120,6 +123,14 @@ export function BookingsClient({
     // La línea de "ahora" y el resaltado de hoy se mueven solos.
     setNow(Date.now());
     const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    void (async () => {
+      const res = await fetch("/api/calendar/agendas").catch(() => null);
+      if (!res?.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        agendas?: AgendaOption[];
+      } | null;
+      if (data?.agendas) setAgendas(data.agendas);
+    })();
     return () => window.clearInterval(t);
   }, [initialView]);
 
@@ -128,15 +139,18 @@ export function BookingsClient({
     [view, anchor, listTo]
   );
   const days = useMemo(() => (range ? datesOf(range) : []), [range]);
-  const rangeKey = range ? keyOf(range) : null;
+  const rangeKey = range
+    ? `${keyOf(range)}|${selectedAgendaId ?? "*"}`
+    : null;
   const rangeRef = useRef(rangeKey);
   rangeRef.current = rangeKey;
 
   const load = useCallback(async (key: string) => {
-    const [from, to] = key.split("|") as [string, string];
+    const [from, to, ag] = key.split("|") as [string, string, string];
     const id = ++seq.current;
     setLoading(true);
-    const res = await fetch(`/api/bookings?from=${from}&to=${to}`).catch(() => null);
+    const agQuery = ag && ag !== "*" ? `&agendaId=${encodeURIComponent(ag)}` : "";
+    const res = await fetch(`/api/bookings?from=${from}&to=${to}${agQuery}`).catch(() => null);
     const data = res?.ok
       ? ((await res.json().catch(() => null)) as {
           bookings: Booking[];
@@ -338,6 +352,43 @@ export function BookingsClient({
           de taparlo: la semana entera sigue a la vista con la cita marcada. */}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
+          {agendas.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 sm:px-6">
+              <button
+                type="button"
+                onClick={() => setSelectedAgendaId(null)}
+                className={cn(
+                  "rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
+                  selectedAgendaId === null
+                    ? "border-brand bg-brand-tint text-brand-text"
+                    : "border-border text-text-2 hover:bg-accent"
+                )}
+              >
+                Todos
+              </button>
+              {agendas.map((ag) => (
+                <button
+                  key={ag.id}
+                  type="button"
+                  onClick={() => setSelectedAgendaId(ag.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
+                    selectedAgendaId === ag.id
+                      ? "border-brand bg-brand-tint text-brand-text"
+                      : "border-border text-text-2 hover:bg-accent"
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: ag.color }}
+                  />
+                  <span>{ag.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <StatusBar
             counts={counts}
             timezone={timezone}
@@ -435,6 +486,8 @@ export function BookingsClient({
           initialDay={blockDraft.day}
           initialTime={blockDraft.time}
           timezone={timezone}
+          agendas={agendas}
+          defaultAgendaId={selectedAgendaId}
           onCancel={() => setBlockDraft(null)}
           onCreated={(day) => {
             setBlockDraft(null);

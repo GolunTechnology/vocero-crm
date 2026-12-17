@@ -75,6 +75,40 @@ export function filterFreeSlots(
     .map((c) => ({ ...c, label: labelInTz(c.startUtc, opts.timezone) }));
 }
 
+export type BusyRow = {
+  id: string;
+  kind: "session" | "block";
+  agendaId: string | null;
+  scheduledAt: Date;
+  durationMinutes: number;
+};
+
+/**
+ * PURA: filtra los intervalos ocupados que aplican a un calendario.
+ * Con `agendaId`, solo chocan las citas/bloqueos de ese calendario y los
+ * bloqueos globales (`agendaId === null`, `kind === "block"`). Sin
+ * `agendaId`, conserva toda la agenda de la organización.
+ */
+export function busyForAgenda(
+  rows: BusyRow[],
+  opts?: { excludeBookingId?: string; agendaId?: string | null }
+): SlotUtc[] {
+  const agendaId = opts?.agendaId || null;
+  return rows
+    .filter((r) => r.id !== opts?.excludeBookingId)
+    .filter((r) =>
+      agendaId === null
+        ? true
+        : r.agendaId === agendaId || (r.kind === "block" && r.agendaId === null)
+    )
+    .map((r) => ({
+      startUtc: r.scheduledAt.toISOString(),
+      endUtc: new Date(
+        r.scheduledAt.getTime() + r.durationMinutes * 60_000
+      ).toISOString(),
+    }));
+}
+
 export async function computeAvailability(
   organizationId: string,
   opts?: {
@@ -83,6 +117,7 @@ export async function computeAvailability(
     excludeBookingId?: string;
     now?: Date;
     settings?: CalendarSettings;
+    agendaId?: string | null;
   }
 ): Promise<AvailableSlot[]> {
   const settings = opts?.settings ?? (await getSettings(organizationId));
@@ -101,6 +136,7 @@ export async function computeAvailability(
       zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ??
       new Date(now.getTime() + 86_400_000 * 61),
     excludeBookingId: opts?.excludeBookingId,
+    agendaId: opts?.agendaId,
   });
 
   return filterFreeSlots(candidates, busy, {
@@ -125,7 +161,12 @@ export async function computeAvailability(
 export async function findSlot(
   organizationId: string,
   whenISO: string,
-  opts?: { excludeBookingId?: string; now?: Date; settings?: CalendarSettings }
+  opts?: {
+    excludeBookingId?: string;
+    now?: Date;
+    settings?: CalendarSettings;
+    agendaId?: string | null;
+  }
 ): Promise<AvailableSlot | null> {
   const target = Date.parse(whenISO);
   if (Number.isNaN(target)) return null;
@@ -139,18 +180,26 @@ export async function findSlot(
     excludeBookingId: opts?.excludeBookingId,
     now: opts?.now,
     settings,
+    agendaId: opts?.agendaId,
   });
   return slots.find((s) => Date.parse(s.startUtc) === target) ?? null;
 }
 
 async function getBusyIntervals(
   organizationId: string,
-  input: { fromUtc: Date; toUtc: Date; excludeBookingId?: string }
+  input: {
+    fromUtc: Date;
+    toUtc: Date;
+    excludeBookingId?: string;
+    agendaId?: string | null;
+  }
 ): Promise<SlotUtc[]> {
   const db = getDb();
   const rows = await db
     .select({
       id: schema.booking.id,
+      kind: schema.booking.kind,
+      agendaId: schema.booking.agendaId,
       scheduledAt: schema.booking.scheduledAt,
       durationMinutes: schema.booking.durationMinutes,
     })
@@ -170,12 +219,8 @@ async function getBusyIntervals(
       )
     );
 
-  return rows
-    .filter((r) => r.id !== input.excludeBookingId)
-    .map((r) => ({
-      startUtc: r.scheduledAt.toISOString(),
-      endUtc: new Date(
-        r.scheduledAt.getTime() + r.durationMinutes * 60_000
-      ).toISOString(),
-    }));
+  return busyForAgenda(rows, {
+    excludeBookingId: input.excludeBookingId,
+    agendaId: input.agendaId,
+  });
 }

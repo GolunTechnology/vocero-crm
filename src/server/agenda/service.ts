@@ -9,6 +9,7 @@ import {
   findSlot,
   type AvailableSlot,
 } from "@/server/agenda/availability";
+import { agendaToSettings, getAgendaById } from "@/server/agenda/agendas";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
 import {
   clearOffers,
@@ -80,6 +81,21 @@ export type BookingResult = {
 /** Cuántas alternativas se devuelven cuando el hueco se ocupó. */
 const FRESH_ALTERNATIVES = 3;
 
+async function resolveAgendaSettings(
+  organizationId: string,
+  agendaId?: string | null,
+  opts?: { allowMissing?: boolean }
+): Promise<CalendarSettings> {
+  if (agendaId) {
+    const agenda = await getAgendaById(organizationId, agendaId);
+    if (agenda) return agendaToSettings(agenda);
+    if (!opts?.allowMissing) {
+      throw new BookingError("not_found", "Calendario no encontrado");
+    }
+  }
+  return getSettings(organizationId);
+}
+
 export async function createSessionBooking(input: {
   organizationId: string;
   startUtc: string;
@@ -88,6 +104,7 @@ export async function createSessionBooking(input: {
   conversationId?: string | null;
   /** Camino manual del operador. */
   contactId?: string | null;
+  agendaId?: string | null;
   notes?: string | null;
   /**
    * true ⇒ exige que el instante figure entre los ofrecidos a la conversación
@@ -98,7 +115,8 @@ export async function createSessionBooking(input: {
   now?: Date;
 }): Promise<BookingResult> {
   const db = getDb();
-  const settings = await getSettings(input.organizationId);
+  const agendaId = input.agendaId ?? null;
+  const settings = await resolveAgendaSettings(input.organizationId, agendaId);
 
   if (Number.isNaN(Date.parse(input.startUtc))) {
     throw new BookingError("invalid", "Instante inválido");
@@ -156,6 +174,7 @@ export async function createSessionBooking(input: {
   const slot = await findSlot(input.organizationId, input.startUtc, {
     now: input.now,
     settings,
+    agendaId,
   });
   if (!slot) {
     throw new BookingError(
@@ -163,6 +182,8 @@ export async function createSessionBooking(input: {
       "Ese horario ya no está disponible",
       await refreshOffer(input.organizationId, input.conversationId, {
         now: input.now,
+        agendaId,
+        settings,
       })
     );
   }
@@ -186,6 +207,7 @@ export async function createSessionBooking(input: {
       .values({
         id: newId("booking"),
         organizationId: input.organizationId,
+        agendaId,
         kind: "session",
         source: input.source === "ai" ? "ai" : "manual",
         contactId,
@@ -211,6 +233,8 @@ export async function createSessionBooking(input: {
         "Ese horario acaba de ocuparse",
         await refreshOffer(input.organizationId, input.conversationId, {
           now: input.now,
+          agendaId,
+          settings,
         })
       );
     }
@@ -253,10 +277,16 @@ export async function createBlock(input: {
   organizationId: string;
   startUtc: string;
   durationMinutes: number;
+  agendaId?: string | null;
   notes?: string | null;
 }): Promise<BookingRow> {
   if (Number.isNaN(Date.parse(input.startUtc))) {
     throw new BookingError("invalid", "Instante inválido");
+  }
+  const agendaId = input.agendaId ?? null;
+  if (agendaId) {
+    const agenda = await getAgendaById(input.organizationId, agendaId);
+    if (!agenda) throw new BookingError("not_found", "Calendario no encontrado");
   }
   const db = getDb();
   try {
@@ -265,6 +295,7 @@ export async function createBlock(input: {
       .values({
         id: newId("booking"),
         organizationId: input.organizationId,
+        agendaId,
         kind: "block",
         source: "manual",
         scheduledAt: new Date(input.startUtc),
@@ -298,12 +329,17 @@ export async function rescheduleBooking(input: {
     throw new BookingError("invalid", "La cita está cancelada");
   }
 
-  const settings = await getSettings(input.organizationId);
+  const settings = await resolveAgendaSettings(
+    input.organizationId,
+    booking.agendaId,
+    { allowMissing: true }
+  );
   // excludeBookingId: la propia cita no debe bloquearse a sí misma.
   const slot = await findSlot(input.organizationId, input.startUtc, {
     excludeBookingId: booking.id,
     now: input.now,
     settings,
+    agendaId: booking.agendaId,
   });
   if (!slot) {
     throw new BookingError("slot_taken", "Ese horario ya no está disponible");
@@ -622,14 +658,17 @@ async function withConnector(
 async function refreshOffer(
   organizationId: string,
   conversationId: string | null | undefined,
-  opts: { now?: Date }
+  opts: { now?: Date; agendaId?: string | null; settings?: CalendarSettings }
 ): Promise<OfferedSlot[]> {
   let fresh: AvailableSlot[] = [];
   try {
-    fresh = (await computeAvailability(organizationId, { now: opts.now })).slice(
-      0,
-      FRESH_ALTERNATIVES
-    );
+    fresh = (
+      await computeAvailability(organizationId, {
+        now: opts.now,
+        agendaId: opts.agendaId,
+        settings: opts.settings,
+      })
+    ).slice(0, FRESH_ALTERNATIVES);
   } catch (err) {
     console.warn(`[agenda] no pude calcular alternativas: ${err}`);
     return [];

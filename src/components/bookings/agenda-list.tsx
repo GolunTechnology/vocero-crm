@@ -94,6 +94,17 @@ export function AgendaList({
                       )}
                     </span>
                     <span className="block truncate text-xs text-text-3">
+                      {b.agenda && (
+                        <span className="mr-1.5 inline-flex items-center gap-1 font-medium text-text-2">
+                          <span
+                            aria-hidden
+                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: b.agenda.color }}
+                          />
+                          {b.agenda.name}
+                          <span>·</span>
+                        </span>
+                      )}
                       {b.kind === "block"
                         ? `Bloqueo · ${b.durationMinutes} min`
                         : `${b.durationMinutes} min · ${b.source === "ai" ? "Agendó la IA" : "Manual"}${b.isTest ? " · Prueba" : ""}`}

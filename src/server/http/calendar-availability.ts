@@ -41,6 +41,7 @@ export const GET = conSesion(async (session, req: Request) => {
     fromISO: from && ISO_DATE.test(from) ? from : undefined,
     toISO: to && ISO_DATE.test(to) ? to : undefined,
     settings,
+    agendaId: agendaId ?? undefined,
     now,
   });
 

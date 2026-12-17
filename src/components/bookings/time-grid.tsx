@@ -262,7 +262,7 @@ function EventBlock({
         e.stopPropagation();
         onSelect(b);
       }}
-      aria-label={`${title}, ${start} a ${end}`}
+      aria-label={`${title}${b.agenda ? ` con ${b.agenda.name}` : ""}, ${start} a ${end}`}
       className={cn(
         "absolute z-10 overflow-hidden rounded-[6px] border text-left leading-tight shadow-sm transition-[box-shadow,filter] hover:brightness-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-soft",
         cols > 1 ? "px-1" : "px-1.5",
@@ -282,6 +282,13 @@ function EventBlock({
       }}
     >
       <span className="flex min-w-0 max-w-full items-center gap-1 font-semibold">
+        {b.agenda && (
+          <span
+            aria-hidden
+            className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/15"
+            style={{ backgroundColor: b.agenda.color }}
+          />
+        )}
         {b.source === "ai" && b.kind === "session" && (
           <Sparkles aria-label="Agendó la IA" className="h-3 w-3 shrink-0" strokeWidth={2} />
         )}
@@ -302,7 +309,7 @@ function EventBlock({
             compact ? cn("shrink-0 whitespace-nowrap", narrow && "hidden sm:inline") : "mt-0.5 block truncate"
           )}
         >
-          {compact ? start : range}
+          {compact ? start : b.agenda ? `${range} · ${b.agenda.name}` : range}
         </span>
       )}
     </button>

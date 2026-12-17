@@ -923,6 +923,9 @@ export const booking = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references(() => agenda.id, {
+      onDelete: "set null",
+    }),
     kind: text("kind", { enum: ["session", "block"] })
       .notNull()
       .default("session"),
@@ -972,16 +975,18 @@ export const booking = pgTable(
   (t) => [
     index("booking_org_when_idx").on(t.organizationId, t.scheduledAt),
     index("booking_org_status_idx").on(t.organizationId, t.status),
+    index("booking_org_agenda_when_idx").on(
+      t.organizationId,
+      t.agendaId,
+      t.scheduledAt
+    ),
     /**
-     * Anti doble-booking ATÓMICO. La re-validación al confirmar deja una
-     * ventana entre leer y escribir; esto la cierra en la BASE: dos
-     * confirmaciones simultáneas del mismo instante no pueden ganar las dos, y
-     * la perdedora recibe un 23505 que el servicio traduce a `slot_taken` con
-     * alternativas frescas. Las citas de prueba quedan fuera: no consumen la
-     * agenda real.
+     * Anti doble-booking ATÓMICO por calendario. Dos doctores distintos pueden
+     * atender a la misma hora; un mismo calendario nunca puede duplicar hora.
+     * Las citas de prueba quedan fuera: no consumen la agenda real.
      */
-    uniqueIndex("booking_org_active_slot_uq")
-      .on(t.organizationId, t.scheduledAt)
+    uniqueIndex("booking_org_agenda_active_slot_uq")
+      .on(t.organizationId, sql`COALESCE(${t.agendaId}, '')`, t.scheduledAt)
       .where(
         sql`${t.status} in ('agendada','realizada') and ${t.isTest} = false`
       ),
@@ -1007,6 +1012,9 @@ export const offeredSlot = pgTable(
     conversationId: text("conversation_id")
       .notNull()
       .references(() => conversation.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references(() => agenda.id, {
+      onDelete: "set null",
+    }),
     startUtc: timestamp("start_utc").notNull(),
     /** La etiqueta EXACTA que se le mostró al cliente. */
     label: text("label").notNull(),

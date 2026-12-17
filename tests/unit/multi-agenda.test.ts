@@ -197,7 +197,7 @@ describe("multi-agenda: migración 0035", () => {
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
-    const last = journal.entries.at(-1);
-    expect(last).toMatchObject({ idx: 35, tag: "0035_multi_agenda" });
+    const entry = journal.entries.find((e) => e.idx === 35);
+    expect(entry).toMatchObject({ idx: 35, tag: "0035_multi_agenda" });
   });
 });
