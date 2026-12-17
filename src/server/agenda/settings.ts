@@ -207,12 +207,12 @@ export function normalizeWeeklyHours(input: unknown): WeeklyHours {
 }
 
 /** Cadena vacía o espacios ⇒ null (el campo es opcional de verdad). */
-function normalizeLink(link: string | null | undefined): string | null {
+export function normalizeLink(link: string | null | undefined): string | null {
   const trimmed = (link ?? "").trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function clampInt(value: number, min: number, max: number): number {
+export function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, Math.round(value)));
 }

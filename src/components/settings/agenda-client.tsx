@@ -20,8 +20,8 @@ import {
 import { ConnectorCredentials } from "@/components/settings/connector-credentials";
 
 /**
- * 015 — Ajustes → Agenda: cuándo atiende el negocio y cómo se entrega la
- * reunión.
+ * 015 — Ajustes → Agenda: cuándo atiende el negocio (Agenda general o
+ * múltiples calendarios por especialista) y cómo se entrega la reunión.
  */
 
 type Interval = { start: string; end: string };
@@ -39,6 +39,26 @@ type Settings = {
   meetingLink: string | null;
 };
 
+type AgendaItem = Settings & {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  googleCalendarId: string | null;
+  active: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+};
+
+const AGENDA_COLORS = [
+  "#2563eb",
+  "#059669",
+  "#d97706",
+  "#7c3aed",
+  "#db2777",
+  "#0891b2",
+] as const;
+
 const DAYS: { key: DayKey; label: string }[] = [
   { key: "mon", label: "Lunes" },
   { key: "tue", label: "Martes" },
@@ -51,99 +71,242 @@ const DAYS: { key: DayKey; label: string }[] = [
 
 const DEFAULT_INTERVAL: Interval = { start: "09:00", end: "18:00" };
 
+function toSettings(item: AgendaItem): Settings {
+  return {
+    weeklyHours: item.weeklyHours,
+    slotMinutes: item.slotMinutes,
+    bufferMinutes: item.bufferMinutes,
+    minNoticeHours: item.minNoticeHours,
+    maxDaysAhead: item.maxDaysAhead,
+    timezone: item.timezone,
+    connector: item.connector,
+    meetingLink: item.meetingLink,
+  };
+}
+
 export function AgendaClient() {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [globalSettings, setGlobalSettings] = useState<Settings | null>(null);
+  const [agendas, setAgendas] = useState<AgendaItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Settings | null>(null);
+  const [agendaMeta, setAgendaMeta] = useState<{
+    name: string;
+    description: string;
+    color: string;
+    active: boolean;
+  }>({ name: "", description: "", color: AGENDA_COLORS[0], active: true });
+
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newSlotMinutes, setNewSlotMinutes] = useState(30);
+  const [newColor, setNewColor] = useState<string>(AGENDA_COLORS[0]);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creatingBusy, setCreatingBusy] = useState(false);
+
   const [slots, setSlots] = useState<{ label: string }[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    void (async () => {
-      const [cfg, avail] = await Promise.all([
-        fetch("/api/calendar/settings").catch(() => null),
-        fetch("/api/calendar/availability").catch(() => null),
-      ]);
-      if (cfg?.ok) {
-        const data = (await cfg.json()) as { settings: Settings };
-        setSettings(data.settings);
-      }
-      if (avail?.ok) {
-        const data = (await avail.json()) as { slots: { label: string }[] };
-        setSlots(data.slots.slice(0, 5));
-      } else {
-        setSlots([]);
-      }
-    })();
-  }, []);
-
-  async function refreshPreview() {
-    const res = await fetch("/api/calendar/availability").catch(() => null);
+  async function refreshPreview(agendaId: string | null) {
+    setSlots(null);
+    const qs = agendaId ? `?agendaId=${encodeURIComponent(agendaId)}` : "";
+    const res = await fetch(`/api/calendar/availability${qs}`).catch(
+      () => null
+    );
     if (!res?.ok) return setSlots([]);
     const data = (await res.json()) as { slots: { label: string }[] };
     setSlots(data.slots.slice(0, 5));
   }
 
+  useEffect(() => {
+    void (async () => {
+      const [cfg, ags] = await Promise.all([
+        fetch("/api/calendar/settings").catch(() => null),
+        fetch("/api/calendar/agendas").catch(() => null),
+      ]);
+      let loadedGlobal: Settings | null = null;
+      if (cfg?.ok) {
+        const data = (await cfg.json()) as { settings: Settings };
+        loadedGlobal = data.settings;
+        setGlobalSettings(loadedGlobal);
+      }
+      let loadedAgendas: AgendaItem[] = [];
+      if (ags?.ok) {
+        const data = (await ags.json()) as { agendas: AgendaItem[] };
+        loadedAgendas = data.agendas;
+        setAgendas(loadedAgendas);
+      }
+      if (loadedAgendas.length > 0) {
+        const first = loadedAgendas[0]!;
+        setSelectedId(first.id);
+        setDraft(toSettings(first));
+        setAgendaMeta({
+          name: first.name,
+          description: first.description ?? "",
+          color: first.color,
+          active: first.active,
+        });
+        void refreshPreview(first.id);
+      } else {
+        setSelectedId(null);
+        setDraft(loadedGlobal);
+        void refreshPreview(null);
+      }
+    })();
+  }, []);
+
+  function selectTarget(id: string | null, sourceAgendas = agendas) {
+    setError(null);
+    setSaved(false);
+    setSelectedId(id);
+    if (id === null) {
+      setDraft(globalSettings);
+    } else {
+      const found = sourceAgendas.find((a) => a.id === id);
+      if (found) {
+        setDraft(toSettings(found));
+        setAgendaMeta({
+          name: found.name,
+          description: found.description ?? "",
+          color: found.color,
+          active: found.active,
+        });
+      }
+    }
+    void refreshPreview(id);
+  }
+
   function patch(next: Partial<Settings>) {
-    setSettings((s) => (s ? { ...s, ...next } : s));
+    setDraft((s) => (s ? { ...s, ...next } : s));
     setSaved(false);
   }
 
   function toggleDay(day: DayKey) {
-    if (!settings) return;
-    const current = settings.weeklyHours[day];
-    const weeklyHours = { ...settings.weeklyHours };
+    if (!draft) return;
+    const current = draft.weeklyHours[day];
+    const weeklyHours = { ...draft.weeklyHours };
     if (current && current.length > 0) delete weeklyHours[day];
     else weeklyHours[day] = [{ ...DEFAULT_INTERVAL }];
     patch({ weeklyHours });
   }
 
   function setIntervalAt(day: DayKey, index: number, next: Partial<Interval>) {
-    if (!settings) return;
-    const intervals = [...(settings.weeklyHours[day] ?? [])];
+    if (!draft) return;
+    const intervals = [...(draft.weeklyHours[day] ?? [])];
     const current = intervals[index];
     if (!current) return;
     intervals[index] = { ...current, ...next };
-    patch({ weeklyHours: { ...settings.weeklyHours, [day]: intervals } });
+    patch({ weeklyHours: { ...draft.weeklyHours, [day]: intervals } });
   }
 
   function addInterval(day: DayKey) {
-    if (!settings) return;
-    const intervals = [...(settings.weeklyHours[day] ?? [])];
+    if (!draft) return;
+    const intervals = [...(draft.weeklyHours[day] ?? [])];
     intervals.push({ start: "16:00", end: "18:00" });
-    patch({ weeklyHours: { ...settings.weeklyHours, [day]: intervals } });
+    patch({ weeklyHours: { ...draft.weeklyHours, [day]: intervals } });
   }
 
   function removeInterval(day: DayKey, index: number) {
-    if (!settings) return;
-    const intervals = (settings.weeklyHours[day] ?? []).filter(
+    if (!draft) return;
+    const intervals = (draft.weeklyHours[day] ?? []).filter(
       (_, i) => i !== index
     );
-    const weeklyHours = { ...settings.weeklyHours };
+    const weeklyHours = { ...draft.weeklyHours };
     if (intervals.length === 0) delete weeklyHours[day];
     else weeklyHours[day] = intervals;
     patch({ weeklyHours });
   }
 
+  async function handleCreateAgenda() {
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setCreateError("Escribe un nombre para el calendario (ej. Dr. Luis)");
+      return;
+    }
+    setCreatingBusy(true);
+    setCreateError(null);
+    const res = await fetch("/api/calendar/agendas", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: trimmed,
+        description: newDescription.trim() || null,
+        slotMinutes: newSlotMinutes,
+        color: newColor,
+      }),
+    }).catch(() => null);
+    setCreatingBusy(false);
+    if (!res?.ok) {
+      const data = (await res?.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      setCreateError(data?.error?.message ?? "No se pudo crear el calendario");
+      return;
+    }
+    const data = (await res.json()) as { agenda: AgendaItem };
+    const nextList = [...agendas, data.agenda];
+    setAgendas(nextList);
+    setCreating(false);
+    setNewName("");
+    setNewDescription("");
+    setNewSlotMinutes(30);
+    setNewColor(AGENDA_COLORS[nextList.length % AGENDA_COLORS.length]!);
+    selectTarget(data.agenda.id, nextList);
+  }
+
   async function save() {
-    if (!settings) return;
+    if (!draft) return;
     setSaving(true);
     setError(null);
     setSaved(false);
-    const res = await fetch("/api/calendar/settings", {
-      method: "PUT",
+
+    const commonBody = {
+      weeklyHours: draft.weeklyHours,
+      slotMinutes: draft.slotMinutes,
+      bufferMinutes: draft.bufferMinutes,
+      minNoticeHours: draft.minNoticeHours,
+      maxDaysAhead: draft.maxDaysAhead,
+      timezone: draft.timezone.trim(),
+      connector: draft.connector,
+      meetingLink: draft.meetingLink?.trim()
+        ? draft.meetingLink.trim()
+        : null,
+    };
+
+    if (selectedId === null) {
+      const res = await fetch("/api/calendar/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(commonBody),
+      }).catch(() => null);
+      setSaving(false);
+      if (!res?.ok) {
+        const data = (await res?.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        setError(data?.error?.message ?? "No se pudo guardar");
+        return;
+      }
+      const data = (await res.json()) as { settings: Settings };
+      setGlobalSettings(data.settings);
+      setDraft(data.settings);
+      setSaved(true);
+      void refreshPreview(null);
+      return;
+    }
+
+    const res = await fetch(`/api/calendar/agendas/${selectedId}`, {
+      method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        weeklyHours: settings.weeklyHours,
-        slotMinutes: settings.slotMinutes,
-        bufferMinutes: settings.bufferMinutes,
-        minNoticeHours: settings.minNoticeHours,
-        maxDaysAhead: settings.maxDaysAhead,
-        timezone: settings.timezone.trim(),
-        connector: settings.connector,
-        meetingLink: settings.meetingLink?.trim()
-          ? settings.meetingLink.trim()
-          : null,
+        ...commonBody,
+        name: agendaMeta.name.trim(),
+        description: agendaMeta.description.trim() || null,
+        color: agendaMeta.color,
+        active: agendaMeta.active,
       }),
     }).catch(() => null);
     setSaving(false);
@@ -154,16 +317,294 @@ export function AgendaClient() {
       setError(data?.error?.message ?? "No se pudo guardar");
       return;
     }
-    const data = (await res.json()) as { settings: Settings };
-    setSettings(data.settings);
+    const data = (await res.json()) as { agenda: AgendaItem };
+    setAgendas((prev) =>
+      prev.map((a) => (a.id === data.agenda.id ? data.agenda : a))
+    );
+    setDraft(toSettings(data.agenda));
+    setAgendaMeta({
+      name: data.agenda.name,
+      description: data.agenda.description ?? "",
+      color: data.agenda.color,
+      active: data.agenda.active,
+    });
     setSaved(true);
-    void refreshPreview();
+    void refreshPreview(selectedId);
   }
 
-  if (!settings) return <p className="text-sm text-text-3">Cargando…</p>;
+  async function handleDeleteSelected() {
+    if (!selectedId) return;
+    const current = agendas.find((a) => a.id === selectedId);
+    if (
+      !window.confirm(
+        `¿Eliminar el calendario "${current?.name ?? "seleccionado"}"? Las citas ya creadas conservarán su registro.`
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    setError(null);
+    const res = await fetch(`/api/calendar/agendas/${selectedId}`, {
+      method: "DELETE",
+    }).catch(() => null);
+    setDeleting(false);
+    if (!res?.ok) {
+      setError("No se pudo eliminar el calendario");
+      return;
+    }
+    const remaining = agendas.filter((a) => a.id !== selectedId);
+    setAgendas(remaining);
+    const nextId = remaining[0]?.id ?? null;
+    selectTarget(nextId, remaining);
+  }
+
+  if (!draft) return <p className="text-sm text-text-3">Cargando…</p>;
+
+  const selectedAgenda = selectedId
+    ? agendas.find((a) => a.id === selectedId) ?? null
+    : null;
 
   return (
     <div className="max-w-2xl space-y-4">
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>Calendarios / Especialistas</CardTitle>
+              <CardDescription>
+                Crea un calendario independiente por cada doctor o profesional
+                con sus propios horarios y duración.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCreateError(null);
+                setNewColor(
+                  AGENDA_COLORS[agendas.length % AGENDA_COLORS.length]!
+                );
+                setCreating((v) => !v);
+              }}
+            >
+              {creating ? "Cerrar" : "+ Nuevo calendario"}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => selectTarget(null)}
+              className={cn(
+                "rounded-sm border px-3 py-1.5 text-sm font-medium transition-colors",
+                selectedId === null
+                  ? "border-brand bg-brand-tint text-brand-text"
+                  : "border-border text-text-2 hover:bg-accent"
+              )}
+            >
+              Agenda general
+            </button>
+            {agendas.map((ag) => {
+              const activeTab = selectedId === ag.id;
+              return (
+                <button
+                  key={ag.id}
+                  type="button"
+                  onClick={() => selectTarget(ag.id)}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-sm border px-3 py-1.5 text-sm font-medium transition-colors",
+                    activeTab
+                      ? "border-brand bg-brand-tint text-brand-text"
+                      : "border-border text-text-2 hover:bg-accent"
+                  )}
+                >
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: ag.color }}
+                  />
+                  <span>{ag.name}</span>
+                  {!ag.active && (
+                    <span className="text-[11px] font-normal text-text-3">
+                      (pausado)
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {creating && (
+            <div className="space-y-3 rounded-sm border border-border bg-accent/30 p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-ag-name">Nombre / Doctor</Label>
+                  <Input
+                    id="new-ag-name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="p. ej. Dr. Luis"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-ag-slot">Duración de cita (min)</Label>
+                  <Input
+                    id="new-ag-slot"
+                    type="number"
+                    min={10}
+                    max={240}
+                    value={newSlotMinutes}
+                    onChange={(e) =>
+                      setNewSlotMinutes(Number(e.target.value) || 30)
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="new-ag-desc">Especialidad / Descripción</Label>
+                  <Input
+                    id="new-ag-desc"
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    placeholder="p. ej. Odontopediatría — bebés, niños y adolescentes"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-text-2">Color:</span>
+                  {AGENDA_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setNewColor(c)}
+                      aria-label={`Color ${c}`}
+                      className={cn(
+                        "h-5 w-5 rounded-full border-2 transition-transform",
+                        newColor === c
+                          ? "scale-110 border-foreground"
+                          : "border-transparent"
+                      )}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCreating(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={creatingBusy}
+                    onClick={handleCreateAgenda}
+                  >
+                    {creatingBusy ? "Creando…" : "Crear calendario"}
+                  </Button>
+                </div>
+              </div>
+              {createError && (
+                <p className="text-xs text-destructive">{createError}</p>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {selectedAgenda && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle>Datos del calendario</CardTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={deleting}
+                onClick={handleDeleteSelected}
+                className="text-destructive hover:text-destructive"
+              >
+                {deleting ? "Eliminando…" : "Eliminar calendario"}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="ag-name">Nombre / Doctor</Label>
+                <Input
+                  id="ag-name"
+                  value={agendaMeta.name}
+                  onChange={(e) => {
+                    setAgendaMeta((m) => ({ ...m, name: e.target.value }));
+                    setSaved(false);
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Estado y color</Label>
+                <div className="flex h-9 items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {AGENDA_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => {
+                          setAgendaMeta((m) => ({ ...m, color: c }));
+                          setSaved(false);
+                        }}
+                        aria-label={`Color ${c}`}
+                        className={cn(
+                          "h-5 w-5 rounded-full border-2 transition-transform",
+                          agendaMeta.color === c
+                            ? "scale-110 border-foreground"
+                            : "border-transparent"
+                        )}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={agendaMeta.active}
+                      onChange={(e) => {
+                        setAgendaMeta((m) => ({
+                          ...m,
+                          active: e.target.checked,
+                        }));
+                        setSaved(false);
+                      }}
+                    />
+                    Activo
+                  </label>
+                </div>
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="ag-desc">Especialidad / Descripción</Label>
+                <Input
+                  id="ag-desc"
+                  value={agendaMeta.description}
+                  onChange={(e) => {
+                    setAgendaMeta((m) => ({
+                      ...m,
+                      description: e.target.value,
+                    }));
+                    setSaved(false);
+                  }}
+                  placeholder="Qué especialidad o servicios atiende (lo lee el agente)"
+                />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Horario de atención</CardTitle>
@@ -174,10 +615,13 @@ export function AgendaClient() {
         </CardHeader>
         <CardContent className="space-y-3">
           {DAYS.map((day) => {
-            const intervals = settings.weeklyHours[day.key] ?? [];
+            const intervals = draft.weeklyHours[day.key] ?? [];
             const open = intervals.length > 0;
             return (
-              <div key={day.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-3">
+              <div
+                key={day.key}
+                className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-3"
+              >
                 <button
                   type="button"
                   onClick={() => toggleDay(day.key)}
@@ -249,7 +693,7 @@ export function AgendaClient() {
               type="number"
               min={10}
               max={240}
-              value={settings.slotMinutes}
+              value={draft.slotMinutes}
               onChange={(e) => patch({ slotMinutes: Number(e.target.value) })}
             />
           </div>
@@ -260,7 +704,7 @@ export function AgendaClient() {
               type="number"
               min={0}
               max={120}
-              value={settings.bufferMinutes}
+              value={draft.bufferMinutes}
               onChange={(e) => patch({ bufferMinutes: Number(e.target.value) })}
             />
           </div>
@@ -271,8 +715,10 @@ export function AgendaClient() {
               type="number"
               min={0}
               max={72}
-              value={settings.minNoticeHours}
-              onChange={(e) => patch({ minNoticeHours: Number(e.target.value) })}
+              value={draft.minNoticeHours}
+              onChange={(e) =>
+                patch({ minNoticeHours: Number(e.target.value) })
+              }
             />
           </div>
           <div className="space-y-1.5">
@@ -282,7 +728,7 @@ export function AgendaClient() {
               type="number"
               min={1}
               max={60}
-              value={settings.maxDaysAhead}
+              value={draft.maxDaysAhead}
               onChange={(e) => patch({ maxDaysAhead: Number(e.target.value) })}
             />
           </div>
@@ -290,7 +736,7 @@ export function AgendaClient() {
             <Label htmlFor="tz">Zona horaria</Label>
             <Input
               id="tz"
-              value={settings.timezone}
+              value={draft.timezone}
               onChange={(e) => patch({ timezone: e.target.value })}
               placeholder="America/Mexico_City"
             />
@@ -310,7 +756,7 @@ export function AgendaClient() {
         <CardContent className="space-y-2">
           {CONNECTOR_ORDER.map((id) => {
             const meta = CONNECTOR_META[id];
-            const active = settings.connector === id;
+            const active = draft.connector === id;
             return (
               <button
                 key={id}
@@ -345,7 +791,7 @@ export function AgendaClient() {
         </CardContent>
       </Card>
 
-      {settings.connector === "enlace-fijo" && (
+      {draft.connector === "enlace-fijo" && (
         <Card>
           <CardHeader>
             <CardTitle>Tu sala de siempre</CardTitle>
@@ -357,7 +803,7 @@ export function AgendaClient() {
           </CardHeader>
           <CardContent>
             <Input
-              value={settings.meetingLink ?? ""}
+              value={draft.meetingLink ?? ""}
               onChange={(e) => patch({ meetingLink: e.target.value })}
               placeholder="https://…  (opcional)"
             />
@@ -373,17 +819,17 @@ export function AgendaClient() {
         {error && <span className="text-sm text-destructive">{error}</span>}
       </div>
 
-      {/* Las credenciales se guardan por su cuenta, no con el botón de arriba:
-          se validan contra el proveedor antes de tocar la base. */}
-      {settings.connector !== "enlace-fijo" && (
-        <ConnectorCredentials connector={settings.connector} />
+      {draft.connector !== "enlace-fijo" && (
+        <ConnectorCredentials connector={draft.connector} />
       )}
 
       <Card>
         <CardHeader>
           <CardTitle>Próximos huecos</CardTitle>
           <CardDescription>
-            Lo que se le ofrecería a un cliente ahora mismo.
+            {selectedAgenda
+              ? `Lo que se le ofrecería para ${selectedAgenda.name} ahora mismo.`
+              : "Lo que se le ofrecería a un cliente ahora mismo."}
           </CardDescription>
         </CardHeader>
         <CardContent>

@@ -1,6 +1,8 @@
+import { apiError } from "@/lib/api";
 import { conSesion } from "@/server/http/compartido";
 import { dayIsoInTz, timeInTz, dayLabelInTz } from "@/lib/time/slots";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
+import { agendaToSettings, getAgendaById } from "@/server/agenda/agendas";
 import { computeAvailability } from "@/server/agenda/availability";
 import { getSettings } from "@/server/agenda/settings";
 
@@ -22,8 +24,18 @@ export const GET = conSesion(async (session, req: Request) => {
   const url = new URL(req.url);
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
+  const agendaId = url.searchParams.get("agendaId");
 
-  const settings = await getSettings(session.organizationId);
+  let settings;
+  if (agendaId) {
+    const agenda = await getAgendaById(session.organizationId, agendaId);
+    if (!agenda) {
+      return apiError(404, "not_found", "Calendario no encontrado");
+    }
+    settings = agendaToSettings(agenda);
+  } else {
+    settings = await getSettings(session.organizationId);
+  }
   const now = new Date();
   const slots = await computeAvailability(session.organizationId, {
     fromISO: from && ISO_DATE.test(from) ? from : undefined,
