@@ -81,19 +81,21 @@ export type BookingResult = {
 /** Cuántas alternativas se devuelven cuando el hueco se ocupó. */
 const FRESH_ALTERNATIVES = 3;
 
-async function resolveAgendaSettings(
+async function resolveAgendaContext(
   organizationId: string,
   agendaId?: string | null,
   opts?: { allowMissing?: boolean }
-): Promise<CalendarSettings> {
+): Promise<{ settings: CalendarSettings; agendaName: string | null }> {
   if (agendaId) {
     const agenda = await getAgendaById(organizationId, agendaId);
-    if (agenda) return agendaToSettings(agenda);
+    if (agenda) {
+      return { settings: agendaToSettings(agenda), agendaName: agenda.name };
+    }
     if (!opts?.allowMissing) {
       throw new BookingError("not_found", "Calendario no encontrado");
     }
   }
-  return getSettings(organizationId);
+  return { settings: await getSettings(organizationId), agendaName: null };
 }
 
 export async function createSessionBooking(input: {
@@ -115,8 +117,6 @@ export async function createSessionBooking(input: {
   now?: Date;
 }): Promise<BookingResult> {
   const db = getDb();
-  const agendaId = input.agendaId ?? null;
-  const settings = await resolveAgendaSettings(input.organizationId, agendaId);
 
   if (Number.isNaN(Date.parse(input.startUtc))) {
     throw new BookingError("invalid", "Instante inválido");
@@ -153,6 +153,7 @@ export async function createSessionBooking(input: {
   contactName = await getContactName(input.organizationId, contactId);
 
   // REGLA 1: solo se reserva lo que se ofreció.
+  let matchedOffer: OfferedSlot | null = null;
   if (input.requireOffer) {
     if (!input.conversationId) {
       throw new BookingError(
@@ -161,7 +162,8 @@ export async function createSessionBooking(input: {
       );
     }
     const offers = await getOffers(input.organizationId, input.conversationId);
-    if (!findOffered(offers, input.startUtc)) {
+    matchedOffer = findOffered(offers, input.startUtc);
+    if (!matchedOffer) {
       throw new BookingError(
         "slot_not_offered",
         "Ese horario no se ofreció en esta conversación",
@@ -169,6 +171,12 @@ export async function createSessionBooking(input: {
       );
     }
   }
+
+  const agendaId = input.agendaId ?? matchedOffer?.agendaId ?? null;
+  const { settings, agendaName } = await resolveAgendaContext(
+    input.organizationId,
+    agendaId
+  );
 
   // REGLA 2 (primera mitad): el hueco debe seguir libre AHORA.
   const slot = await findSlot(input.organizationId, input.startUtc, {
@@ -184,6 +192,7 @@ export async function createSessionBooking(input: {
         now: input.now,
         agendaId,
         settings,
+        agendaName,
       })
     );
   }
@@ -235,6 +244,7 @@ export async function createSessionBooking(input: {
           now: input.now,
           agendaId,
           settings,
+          agendaName,
         })
       );
     }
@@ -265,11 +275,12 @@ export async function createSessionBooking(input: {
     data: { bookingId: delivered.id },
   });
 
+  const baseLabel = labelInTz(slot.startUtc, settings.timezone);
   return {
     booking: delivered,
     meetingLink: delivered.meetingLink,
     linkPending: delivered.linkPending,
-    label: labelInTz(slot.startUtc, settings.timezone),
+    label: agendaName ? `${baseLabel} con ${agendaName}` : baseLabel,
   };
 }
 
@@ -321,6 +332,7 @@ export async function rescheduleBooking(input: {
   organizationId: string;
   bookingId: string;
   startUtc: string;
+  agendaId?: string | null;
   now?: Date;
 }): Promise<BookingResult> {
   const db = getDb();
@@ -329,9 +341,11 @@ export async function rescheduleBooking(input: {
     throw new BookingError("invalid", "La cita está cancelada");
   }
 
-  const settings = await resolveAgendaSettings(
+  const targetAgendaId =
+    input.agendaId !== undefined ? input.agendaId : booking.agendaId;
+  const { settings, agendaName } = await resolveAgendaContext(
     input.organizationId,
-    booking.agendaId,
+    targetAgendaId,
     { allowMissing: true }
   );
   // excludeBookingId: la propia cita no debe bloquearse a sí misma.
@@ -339,7 +353,7 @@ export async function rescheduleBooking(input: {
     excludeBookingId: booking.id,
     now: input.now,
     settings,
-    agendaId: booking.agendaId,
+    agendaId: targetAgendaId,
   });
   if (!slot) {
     throw new BookingError("slot_taken", "Ese horario ya no está disponible");
@@ -347,9 +361,16 @@ export async function rescheduleBooking(input: {
 
   let next: BookingRow;
   try {
+    const agendaChanged = targetAgendaId !== booking.agendaId;
     const updated = await db
       .update(schema.booking)
-      .set({ scheduledAt: new Date(slot.startUtc), updatedAt: new Date() })
+      .set({
+        scheduledAt: new Date(slot.startUtc),
+        updatedAt: new Date(),
+        ...(agendaChanged
+          ? { agendaId: targetAgendaId, durationMinutes: settings.slotMinutes }
+          : {}),
+      })
       .where(eq(schema.booking.id, booking.id))
       .returning();
     next = updated[0]!;
@@ -375,11 +396,12 @@ export async function rescheduleBooking(input: {
     type: "booking.updated",
     data: { bookingId: next.id },
   });
+  const baseLabel = labelInTz(slot.startUtc, settings.timezone);
   return {
     booking: next,
     meetingLink: next.meetingLink,
     linkPending: next.linkPending,
-    label: labelInTz(slot.startUtc, settings.timezone),
+    label: agendaName ? `${baseLabel} con ${agendaName}` : baseLabel,
   };
 }
 
@@ -413,7 +435,8 @@ export async function rescheduleForConversation(input: {
 
   // Mismas reglas que al crear: el instante nuevo tiene que haberse ofrecido.
   const offers = await getOffers(input.organizationId, input.conversationId);
-  if (!findOffered(offers, input.startUtc)) {
+  const matchedOffer = findOffered(offers, input.startUtc);
+  if (!matchedOffer) {
     throw new BookingError(
       "slot_not_offered",
       "Ese horario no se ofreció en esta conversación",
@@ -437,9 +460,12 @@ export async function rescheduleForConversation(input: {
       )
     )
     .orderBy(asc(schema.booking.scheduledAt))
-    .limit(1);
+    .limit(20);
 
-  const target = rows[0];
+  const target =
+    (matchedOffer.agendaId
+      ? rows.find((r) => r.agendaId === matchedOffer.agendaId)
+      : undefined) ?? rows[0];
   if (!target) {
     throw new BookingError("not_found", "No hay una cita activa que mover");
   }
@@ -448,6 +474,7 @@ export async function rescheduleForConversation(input: {
     organizationId: input.organizationId,
     bookingId: target.id,
     startUtc: input.startUtc,
+    ...(matchedOffer.agendaId ? { agendaId: matchedOffer.agendaId } : {}),
     now: input.now,
   });
   await clearOffers(input.organizationId, input.conversationId).catch(() => {});
@@ -658,7 +685,12 @@ async function withConnector(
 async function refreshOffer(
   organizationId: string,
   conversationId: string | null | undefined,
-  opts: { now?: Date; agendaId?: string | null; settings?: CalendarSettings }
+  opts: {
+    now?: Date;
+    agendaId?: string | null;
+    settings?: CalendarSettings;
+    agendaName?: string | null;
+  }
 ): Promise<OfferedSlot[]> {
   let fresh: AvailableSlot[] = [];
   try {
@@ -675,7 +707,8 @@ async function refreshOffer(
   }
   const offers: OfferedSlot[] = fresh.map((s) => ({
     startUtc: s.startUtc,
-    label: s.label,
+    label: opts.agendaName ? `${s.label} con ${opts.agendaName}` : s.label,
+    ...(opts.agendaId ? { agendaId: opts.agendaId } : {}),
   }));
   if (conversationId && offers.length > 0) {
     await replaceOffers(organizationId, conversationId, offers).catch((err) => {

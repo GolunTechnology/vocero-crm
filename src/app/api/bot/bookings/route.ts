@@ -26,6 +26,7 @@ export const dynamic = "force-dynamic";
 const createSchema = z.object({
   conversationId: z.string().min(1),
   startUtc: z.string().min(1),
+  agendaId: z.string().min(1).nullish(),
   notes: z.string().nullish(),
 });
 
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
       organizationId: gate.organizationId,
       conversationId: body.data.conversationId,
       startUtc: body.data.startUtc,
+      agendaId: body.data.agendaId ?? null,
       notes: body.data.notes ?? null,
       source: "ai",
       // La regla innegociable: el agente solo reserva lo que ya ofreció.

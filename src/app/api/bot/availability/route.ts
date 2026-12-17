@@ -4,13 +4,7 @@ import { apiError } from "@/lib/api";
 import { scoped } from "@/lib/db/tenant";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
-import { addDaysISO, todayInTz } from "@/lib/time/slots";
-import {
-  buildCandidateSlots,
-  computeAvailability,
-} from "@/server/agenda/availability";
-import { getSettings } from "@/server/agenda/settings";
-import { armarHuecos, daysWithAgenda } from "@/server/agenda/spread";
+import { queryBotAvailability } from "@/server/agenda/bot-availability";
 import { replaceOffers } from "@/server/agenda/offers";
 
 export const dynamic = "force-dynamic";
@@ -96,59 +90,36 @@ export async function GET(req: Request) {
   const limit = clamp(url.searchParams.get("limit"), LIMITS.limit);
   const perDay = clamp(url.searchParams.get("perDay"), LIMITS.perDay);
   const days = clamp(url.searchParams.get("days"), LIMITS.days);
+  const agendaId = url.searchParams.get("agendaId")?.trim() || null;
 
-  const settings = await getSettings(organizationId);
-  const now = new Date();
-  const hoy = todayInTz(now, settings.timezone);
-  // Un día fuera de lo agendable ni se calcula: no hay nada que buscar.
-  const dentro =
-    !date || (date >= hoy && date <= addDaysISO(hoy, settings.maxDaysAhead));
-  const todos = dentro
-    ? await computeAvailability(organizationId, {
-        settings,
-        now,
-        ...(date ? { fromISO: date, toISO: date } : {}),
-      })
-    : [];
-  const { slots, query } = armarHuecos({
-    todos,
-    timezone: settings.timezone,
-    now,
-    maxDaysAhead: settings.maxDaysAhead,
+  const result = await queryBotAvailability({
+    organizationId,
+    now: new Date(),
+    date,
     limit,
     perDay,
     days,
-    date,
-    candidatosDelDia:
-      date && dentro ? buildCandidateSlots(settings, date, date).length : 0,
+    agendaId,
   });
+  if ("notFound" in result) {
+    return apiError(404, "not_found", "Calendario no encontrado");
+  }
 
   // Reemplazo completo: la oferta vigente es siempre la última. Pero una
   // consulta por día que no encontró nada NO borra lo ya ofrecido: el cliente
   // que pregunta por el sábado y oye «ese día no abrimos» todavía puede
   // quedarse con el viernes que se le dio antes.
-  if (!date || slots.length > 0) {
-    await replaceOffers(
-      organizationId,
-      conversationId,
-      slots.map((s) => ({ startUtc: s.startUtc, label: s.label }))
-    );
+  if (!date || result.slots.length > 0) {
+    await replaceOffers(organizationId, conversationId, result.offers);
   }
 
   return Response.json({
-    slots: slots.map((s) => ({
-      startUtc: s.startUtc,
-      endUtc: s.endUtc,
-      label: s.label,
-      dayIso: s.dayIso,
-      dayLabel: s.dayLabel,
-      time: s.time,
-    })),
+    slots: result.slots,
     // Los días que NO están aquí no tienen agenda HASTA `query.coveredUntil`:
     // lo posterior no se revisó, y de cada día se ven hasta `query.perDay`
     // horas. Para un día concreto, se pregunta con `date`.
-    diasConAgenda: daysWithAgenda(slots),
-    query,
+    diasConAgenda: result.diasConAgenda,
+    query: result.query,
   });
 }
 

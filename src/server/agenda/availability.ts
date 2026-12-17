@@ -24,7 +24,10 @@ import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
  * se reflejan con bloqueos manuales.
  */
 
-export type AvailableSlot = SlotUtc & { label: string };
+export type AvailableSlot = SlotUtc & {
+  label: string;
+  agenda?: { id: string; name: string };
+};
 
 /**
  * PURA: expande el horario semanal a slots candidatos en UTC. Sin BD, sin

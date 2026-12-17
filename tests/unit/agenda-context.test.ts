@@ -198,6 +198,14 @@ vi.mock("@/server/agenda/settings", async (importOriginal) => {
   };
 });
 
+vi.mock("@/server/agenda/agendas", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/agenda/agendas")>();
+  return {
+    ...original,
+    listAgendas: vi.fn(async () => []),
+  };
+});
+
 /** Una base cuyo `select … from … where` devuelve `rows` (o revienta). */
 function baseCon(rows: FilaCita[] | Error) {
   const chain: Record<string, unknown> = {};

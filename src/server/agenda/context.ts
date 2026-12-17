@@ -3,6 +3,7 @@ import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { dayLabelInTz, timeInTz } from "@/lib/time/slots";
 import { agendaEnabled } from "@/server/agenda/flag";
+import { listAgendas } from "@/server/agenda/agendas";
 import { getSettings } from "@/server/agenda/settings";
 
 /**
@@ -78,12 +79,19 @@ export type CitaCerrada = {
   // Sin enlace a propósito: el de una cita cerrada ya no sirve.
 };
 
+export type AgendaEnContexto = {
+  id: string;
+  name: string;
+  description: string | null;
+};
+
 export type CitasEnContexto = {
   /** Zona del negocio, en la que están las etiquetas. */
   timezone: string;
   next: CitaEnContexto | null;
   unresolved: CitaEnContexto | null;
   lastClosed: CitaCerrada | null;
+  agendas?: AgendaEnContexto[];
 };
 
 /** La cita tal cual sale de la base, antes de elegir y dar forma. */
@@ -97,17 +105,20 @@ export type FilaCita = {
   meetingLink: string | null;
   linkPending: boolean;
   updatedAt: Date;
+  agendaName?: string | null;
 };
 
 function forma(fila: FilaCita, timezone: string, now: Date) {
   const startUtc = fila.scheduledAt.toISOString();
+  const baseLabel = `${dayLabelInTz(startUtc, timezone, now)}, ${timeInTz(startUtc, timezone)}`;
+  const doctor = fila.agendaName?.trim();
   return {
     id: fila.id,
     startUtc,
     endUtc: new Date(
       fila.scheduledAt.getTime() + fila.durationMinutes * 60_000
     ).toISOString(),
-    label: `${dayLabelInTz(startUtc, timezone, now)}, ${timeInTz(startUtc, timezone)}`,
+    label: doctor ? `${baseLabel} con ${doctor}` : baseLabel,
   };
 }
 
@@ -139,7 +150,8 @@ function cerrada(fila: FilaCita, timezone: string, now: Date): CitaCerrada {
 export function citasEnContexto(
   filas: FilaCita[],
   timezone: string,
-  now: Date
+  now: Date,
+  agendas?: AgendaEnContexto[]
 ): CitasEnContexto {
   const reales = filas.filter((f) => !f.isTest && f.kind === "session");
   const agendadas = reales.filter((f) => f.status === "agendada");
@@ -168,6 +180,7 @@ export function citasEnContexto(
     next: next ? vigente(next, timezone, now) : null,
     unresolved: unresolved ? vigente(unresolved, timezone, now) : null,
     lastClosed: lastClosed ? cerrada(lastClosed, timezone, now) : null,
+    ...(agendas && agendas.length > 0 ? { agendas } : {}),
   };
 }
 
@@ -209,7 +222,7 @@ async function leerCitas(
   const desdeSinCerrar = new Date(now.getTime() - DIAS_SIN_CERRAR * DIA_MS);
   const desdeCerrada = new Date(now.getTime() - DIAS_CERRADA * DIA_MS);
 
-  const [settings, filas] = await Promise.all([
+  const [settings, rawFilas, allAgendas] = await Promise.all([
     getSettings(organizationId),
     db
       .select({
@@ -222,6 +235,7 @@ async function leerCitas(
         meetingLink: schema.booking.meetingLink,
         linkPending: schema.booking.linkPending,
         updatedAt: schema.booking.updatedAt,
+        agendaId: schema.booking.agendaId,
       })
       .from(schema.booking)
       .where(
@@ -239,7 +253,22 @@ async function leerCitas(
           )
         )
       ),
+    listAgendas(organizationId),
   ]);
 
-  return citasEnContexto(filas, settings.timezone, now);
+  const namesById = new Map(allAgendas.map((a) => [a.id, a.name]));
+  const filas: FilaCita[] = rawFilas.map((f) => ({
+    ...f,
+    agendaName: f.agendaId ? (namesById.get(f.agendaId) ?? null) : null,
+  }));
+
+  const agendas: AgendaEnContexto[] = allAgendas
+    .filter((a) => a.active)
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      description: a.description,
+    }));
+
+  return citasEnContexto(filas, settings.timezone, now, agendas);
 }

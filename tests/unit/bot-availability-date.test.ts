@@ -64,6 +64,12 @@ vi.mock("@/server/agenda/settings", async (importOriginal) => ({
   getSettings: async () => SETTINGS,
 }));
 
+vi.mock("@/server/agenda/agendas", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/agenda/agendas")>()),
+  listAgendas: async () => [],
+  getAgendaById: async () => null,
+}));
+
 vi.mock("@/server/agenda/availability", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/server/agenda/availability")>();
   const { addDaysISO, todayInTz } = await import("@/lib/time/slots");

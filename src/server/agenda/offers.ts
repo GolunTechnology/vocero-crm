@@ -11,7 +11,11 @@ import { scoped } from "@/lib/db/tenant";
  * en cada ronda (la vigente es siempre la última) y se limpia al reservar.
  */
 
-export type OfferedSlot = { startUtc: string; label: string };
+export type OfferedSlot = {
+  startUtc: string;
+  label: string;
+  agendaId?: string | null;
+};
 
 /** Reemplaza TODA la oferta de la conversación, en una transacción. */
 export async function replaceOffers(
@@ -36,6 +40,7 @@ export async function replaceOffers(
         id: newId("offeredSlot"),
         organizationId,
         conversationId,
+        agendaId: s.agendaId ?? null,
         startUtc: new Date(s.startUtc),
         label: s.label,
       }))
@@ -52,6 +57,7 @@ export async function getOffers(
     .select({
       startUtc: schema.offeredSlot.startUtc,
       label: schema.offeredSlot.label,
+      agendaId: schema.offeredSlot.agendaId,
     })
     .from(schema.offeredSlot)
     .where(
@@ -66,6 +72,7 @@ export async function getOffers(
   return rows.map((r) => ({
     startUtc: r.startUtc.toISOString(),
     label: r.label,
+    ...(r.agendaId ? { agendaId: r.agendaId } : {}),
   }));
 }
 
