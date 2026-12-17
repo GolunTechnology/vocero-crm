@@ -27,12 +27,14 @@ export const GET = conSesion(async (session, req: Request) => {
   const agendaId = url.searchParams.get("agendaId");
 
   let settings;
+  let googleCalendarId: string | null = null;
   if (agendaId) {
     const agenda = await getAgendaById(session.organizationId, agendaId);
     if (!agenda) {
       return apiError(404, "not_found", "Calendario no encontrado");
     }
     settings = agendaToSettings(agenda);
+    googleCalendarId = agenda.googleCalendarId;
   } else {
     settings = await getSettings(session.organizationId);
   }
@@ -42,6 +44,7 @@ export const GET = conSesion(async (session, req: Request) => {
     toISO: to && ISO_DATE.test(to) ? to : undefined,
     settings,
     agendaId: agendaId ?? undefined,
+    googleCalendarId,
     now,
   });
 

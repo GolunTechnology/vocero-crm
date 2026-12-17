@@ -39,6 +39,13 @@ type Settings = {
   meetingLink: string | null;
 };
 
+type GoogleCalendarOption = {
+  id: string;
+  summary: string;
+  primary: boolean;
+  backgroundColor: string | null;
+};
+
 type AgendaItem = Settings & {
   id: string;
   name: string;
@@ -94,7 +101,28 @@ export function AgendaClient() {
     description: string;
     color: string;
     active: boolean;
-  }>({ name: "", description: "", color: AGENDA_COLORS[0], active: true });
+    googleCalendarId: string;
+  }>({
+    name: "",
+    description: "",
+    color: AGENDA_COLORS[0],
+    active: true,
+    googleCalendarId: "",
+  });
+
+  const [googleCalendars, setGoogleCalendars] = useState<
+    GoogleCalendarOption[]
+  >([]);
+  const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleDefaultCalendarId, setGoogleDefaultCalendarId] =
+    useState("primary");
+  const [googleScopeLimited, setGoogleScopeLimited] = useState(false);
+  const [loadingGoogleCalendars, setLoadingGoogleCalendars] = useState(false);
+  const [testingCalendar, setTestingCalendar] = useState(false);
+  const [calendarTestMsg, setCalendarTestMsg] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -119,6 +147,56 @@ export function AgendaClient() {
     if (!res?.ok) return setSlots([]);
     const data = (await res.json()) as { slots: { label: string }[] };
     setSlots(data.slots.slice(0, 5));
+  }
+
+  async function loadGoogleCalendars() {
+    setLoadingGoogleCalendars(true);
+    const res = await fetch("/api/settings/google/calendars").catch(
+      () => null
+    );
+    setLoadingGoogleCalendars(false);
+    if (!res?.ok) return;
+    const data = (await res.json()) as {
+      connected: boolean;
+      defaultCalendarId?: string;
+      calendars?: GoogleCalendarOption[];
+      scopeLimited?: boolean;
+    };
+    setGoogleConnected(Boolean(data.connected));
+    if (data.defaultCalendarId) {
+      setGoogleDefaultCalendarId(data.defaultCalendarId);
+    }
+    setGoogleCalendars(data.calendars ?? []);
+    setGoogleScopeLimited(Boolean(data.scopeLimited));
+  }
+
+  async function testSelectedGoogleCalendar() {
+    setTestingCalendar(true);
+    setCalendarTestMsg(null);
+    const calId = agendaMeta.googleCalendarId.trim();
+    const res = await fetch("/api/settings/google/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(calId ? { calendarId: calId } : {}),
+    }).catch(() => null);
+    setTestingCalendar(false);
+    if (!res?.ok) {
+      const data = (await res?.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      setCalendarTestMsg({
+        kind: "error",
+        text:
+          data?.error?.message ??
+          "No se pudo acceder a ese calendario. Verifica que esté compartido con la clínica.",
+      });
+      return;
+    }
+    const data = (await res.json()) as { detail?: string | null };
+    setCalendarTestMsg({
+      kind: "ok",
+      text: data.detail ? `Conectado: ${data.detail}` : "Calendario accesible",
+    });
   }
 
   useEffect(() => {
@@ -148,6 +226,7 @@ export function AgendaClient() {
           description: first.description ?? "",
           color: first.color,
           active: first.active,
+          googleCalendarId: first.googleCalendarId ?? "",
         });
         void refreshPreview(first.id);
       } else {
@@ -158,9 +237,16 @@ export function AgendaClient() {
     })();
   }, []);
 
+  useEffect(() => {
+    if (draft?.connector === "google") {
+      void loadGoogleCalendars();
+    }
+  }, [draft?.connector]);
+
   function selectTarget(id: string | null, sourceAgendas = agendas) {
     setError(null);
     setSaved(false);
+    setCalendarTestMsg(null);
     setSelectedId(id);
     if (id === null) {
       setDraft(globalSettings);
@@ -173,6 +259,7 @@ export function AgendaClient() {
           description: found.description ?? "",
           color: found.color,
           active: found.active,
+          googleCalendarId: found.googleCalendarId ?? "",
         });
       }
     }
@@ -307,6 +394,7 @@ export function AgendaClient() {
         description: agendaMeta.description.trim() || null,
         color: agendaMeta.color,
         active: agendaMeta.active,
+        googleCalendarId: agendaMeta.googleCalendarId.trim() || null,
       }),
     }).catch(() => null);
     setSaving(false);
@@ -327,6 +415,7 @@ export function AgendaClient() {
       description: data.agenda.description ?? "",
       color: data.agenda.color,
       active: data.agenda.active,
+      googleCalendarId: data.agenda.googleCalendarId ?? "",
     });
     setSaved(true);
     void refreshPreview(selectedId);
@@ -811,6 +900,129 @@ export function AgendaClient() {
         </Card>
       )}
 
+      {selectedAgenda && draft.connector === "google" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Calendario de Google de {selectedAgenda.name}</CardTitle>
+            <CardDescription>
+              Elige en qué calendario de Google se leen sus bloqueos externos y
+              se crean sus citas. Si lo dejas vacío, usará el calendario por
+              defecto de la clínica ({googleDefaultCalendarId}).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {!googleConnected ? (
+              <p className="text-xs text-text-2">
+                Conecta primero la cuenta de Google de la clínica en la tarjeta
+                «Conectar Google Calendar» de abajo.
+              </p>
+            ) : (
+              <>
+                {googleCalendars.length > 0 && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="doctor-google-cal-select">
+                      Calendarios disponibles en tu cuenta
+                    </Label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        id="doctor-google-cal-select"
+                        value={
+                          googleCalendars.some(
+                            (c) => c.id === agendaMeta.googleCalendarId
+                          )
+                            ? agendaMeta.googleCalendarId
+                            : ""
+                        }
+                        onChange={(e) => {
+                          setAgendaMeta((m) => ({
+                            ...m,
+                            googleCalendarId: e.target.value,
+                          }));
+                          setSaved(false);
+                          setCalendarTestMsg(null);
+                        }}
+                        className="h-9 flex-1 rounded-sm border border-border bg-background px-2.5 text-sm"
+                      >
+                        <option value="">
+                          Por defecto de la clínica ({googleDefaultCalendarId})
+                        </option>
+                        {googleCalendars.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.summary}
+                            {c.primary ? " (Principal)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void loadGoogleCalendars()}
+                        disabled={loadingGoogleCalendars}
+                      >
+                        {loadingGoogleCalendars ? "Cargando…" : "Recargar"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="doctor-google-cal-id">
+                    ID del calendario de Google
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      id="doctor-google-cal-id"
+                      value={agendaMeta.googleCalendarId}
+                      onChange={(e) => {
+                        setAgendaMeta((m) => ({
+                          ...m,
+                          googleCalendarId: e.target.value,
+                        }));
+                        setSaved(false);
+                        setCalendarTestMsg(null);
+                      }}
+                      placeholder="doctor@gmail.com o id@group.calendar.google.com"
+                      className="flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void testSelectedGoogleCalendar()}
+                      disabled={testingCalendar}
+                    >
+                      {testingCalendar
+                        ? "Probando…"
+                        : "Probar este calendario"}
+                    </Button>
+                  </div>
+                  {googleScopeLimited && (
+                    <p className="text-xs text-text-3">
+                      Tu token actual solo tiene permiso de eventos
+                      (calendar.events), así que no podemos listar nombres
+                      automáticamente; pega aquí el ID o correo del calendario
+                      compartido y pulsa «Probar este calendario».
+                    </p>
+                  )}
+                  {calendarTestMsg && (
+                    <p
+                      className={
+                        calendarTestMsg.kind === "ok"
+                          ? "text-xs text-brand-text"
+                          : "text-xs text-destructive"
+                      }
+                    >
+                      {calendarTestMsg.text}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="flex items-center gap-3">
         <Button onClick={save} disabled={saving}>
           {saving ? "Guardando…" : "Guardar"}
@@ -820,7 +1032,14 @@ export function AgendaClient() {
       </div>
 
       {draft.connector !== "enlace-fijo" && (
-        <ConnectorCredentials connector={draft.connector} />
+        <ConnectorCredentials
+          connector={draft.connector}
+          onChanged={
+            draft.connector === "google"
+              ? () => void loadGoogleCalendars()
+              : undefined
+          }
+        />
       )}
 
       <Card>

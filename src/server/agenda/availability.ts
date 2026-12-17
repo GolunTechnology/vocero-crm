@@ -13,6 +13,12 @@ import {
   type SlotUtc,
 } from "@/lib/time/slots";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
+import { getGoogleCredentials } from "@/server/agenda/connectors/google-credentials";
+import {
+  getCachedGoogleBusy,
+  getGoogleBusyIntervals,
+  setCachedGoogleBusy,
+} from "@/server/agenda/connectors/google";
 
 /**
  * 015 — Motor de disponibilidad:
@@ -121,6 +127,7 @@ export async function computeAvailability(
     now?: Date;
     settings?: CalendarSettings;
     agendaId?: string | null;
+    googleCalendarId?: string | null;
   }
 ): Promise<AvailableSlot[]> {
   const settings = opts?.settings ?? (await getSettings(organizationId));
@@ -133,16 +140,32 @@ export async function computeAvailability(
   const candidates = buildCandidateSlots(settings, from, to);
   if (candidates.length === 0) return [];
 
-  const busy = await getBusyIntervals(organizationId, {
-    fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
-    toUtc:
-      zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ??
-      new Date(now.getTime() + 86_400_000 * 61),
+  const fromUtc = zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0);
+  const toUtc =
+    zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ??
+    new Date(now.getTime() + 86_400_000 * 61);
+
+  const { busy, excludedExternalRef } = await getBusyIntervals(organizationId, {
+    fromUtc,
+    toUtc,
     excludeBookingId: opts?.excludeBookingId,
     agendaId: opts?.agendaId,
   });
 
-  return filterFreeSlots(candidates, busy, {
+  const externalBusy =
+    settings.connector === "google"
+      ? await getExternalGoogleBusy(organizationId, {
+          fromUtc,
+          toUtc,
+          timezone: tz,
+          googleCalendarId: opts?.googleCalendarId,
+          excludeExternalId: excludedExternalRef,
+        })
+      : [];
+
+  const allBusy = externalBusy.length > 0 ? [...busy, ...externalBusy] : busy;
+
+  return filterFreeSlots(candidates, allBusy, {
     now,
     minNoticeHours: settings.minNoticeHours,
     timezone: tz,
@@ -169,6 +192,7 @@ export async function findSlot(
     now?: Date;
     settings?: CalendarSettings;
     agendaId?: string | null;
+    googleCalendarId?: string | null;
   }
 ): Promise<AvailableSlot | null> {
   const target = Date.parse(whenISO);
@@ -184,8 +208,50 @@ export async function findSlot(
     now: opts?.now,
     settings,
     agendaId: opts?.agendaId,
+    googleCalendarId: opts?.googleCalendarId,
   });
   return slots.find((s) => Date.parse(s.startUtc) === target) ?? null;
+}
+
+async function getExternalGoogleBusy(
+  organizationId: string,
+  opts: {
+    fromUtc: Date;
+    toUtc: Date;
+    timezone: string;
+    googleCalendarId?: string | null;
+    excludeExternalId?: string | null;
+  }
+): Promise<SlotUtc[]> {
+  try {
+    const creds = await getGoogleCredentials(organizationId);
+    if (!creds || creds.status !== "connected") return [];
+    const calendarId = opts.googleCalendarId?.trim() || creds.calendarId;
+    const cacheKey = `${organizationId}:${calendarId}:${opts.fromUtc.toISOString()}:${opts.toUtc.toISOString()}`;
+
+    if (!opts.excludeExternalId) {
+      const cached = getCachedGoogleBusy(cacheKey);
+      if (cached) return cached;
+    }
+
+    const slots = await getGoogleBusyIntervals(
+      { ...creds, calendarId },
+      {
+        fromUtc: opts.fromUtc,
+        toUtc: opts.toUtc,
+        timezone: opts.timezone,
+        excludeExternalId: opts.excludeExternalId,
+      }
+    );
+
+    if (!opts.excludeExternalId) {
+      setCachedGoogleBusy(cacheKey, slots);
+    }
+    return slots;
+  } catch (err) {
+    console.warn(`[agenda] no pude leer ocupado externo de Google:`, err);
+    return [];
+  }
 }
 
 async function getBusyIntervals(
@@ -196,7 +262,7 @@ async function getBusyIntervals(
     excludeBookingId?: string;
     agendaId?: string | null;
   }
-): Promise<SlotUtc[]> {
+): Promise<{ busy: SlotUtc[]; excludedExternalRef: string | null }> {
   const db = getDb();
   const rows = await db
     .select({
@@ -205,6 +271,7 @@ async function getBusyIntervals(
       agendaId: schema.booking.agendaId,
       scheduledAt: schema.booking.scheduledAt,
       durationMinutes: schema.booking.durationMinutes,
+      externalRef: schema.booking.externalRef,
     })
     .from(schema.booking)
     .where(
@@ -222,8 +289,15 @@ async function getBusyIntervals(
       )
     );
 
-  return busyForAgenda(rows, {
-    excludeBookingId: input.excludeBookingId,
-    agendaId: input.agendaId,
-  });
+  const excludedExternalRef = input.excludeBookingId
+    ? (rows.find((r) => r.id === input.excludeBookingId)?.externalRef ?? null)
+    : null;
+
+  return {
+    busy: busyForAgenda(rows, {
+      excludeBookingId: input.excludeBookingId,
+      agendaId: input.agendaId,
+    }),
+    excludedExternalRef,
+  };
 }

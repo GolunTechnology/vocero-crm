@@ -70,7 +70,8 @@ const HELP: Record<ExternalConnector, { title: string; items: string[] }> = {
   google: {
     title: "Crea un proyecto en Google Cloud con la API de Calendar activada",
     items: [
-      "Necesitas Client ID, Client Secret y un refresh token con el permiso de eventos de calendario (calendar.events).",
+      "Necesitas Client ID, Client Secret y un refresh token con el permiso de eventos de calendario (calendar.events). Si también agregas el permiso calendar, podrás elegir el calendario de cada especialista desde una lista desplegable.",
+      "Para varios doctores: conecta la cuenta de Google de la clínica aquí abajo y pide a cada doctor compartir su calendario contigo con permiso «Hacer cambios en eventos».",
       "IMPORTANTE: publica tu app OAuth «en producción». Si la dejas en modo prueba, Google revoca el permiso a los 7 días y las citas dejarán de crear su enlace sin previo aviso.",
     ],
   },
@@ -84,8 +85,10 @@ type Connection = {
 
 export function ConnectorCredentials({
   connector,
+  onChanged,
 }: {
   connector: ExternalConnector;
+  onChanged?: () => void;
 }) {
   const meta = CONNECTOR_META[connector];
   const fields = FIELDS[connector];
@@ -145,6 +148,7 @@ export function ConnectorCredentials({
     const data = (await res.json()) as { connection: Connection };
     setConnection(data.connection);
     setMessage({ kind: "ok", text: `${meta.label} conectado` });
+    onChanged?.();
   }
 
   async function disconnect() {
@@ -156,6 +160,7 @@ export function ConnectorCredentials({
     setConnection(null);
     setValues({});
     setMessage(null);
+    onChanged?.();
   }
 
   return (

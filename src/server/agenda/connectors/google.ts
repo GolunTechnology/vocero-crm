@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getEnv } from "@/lib/env";
+import { zonedWallClockToUtc, type SlotUtc } from "@/lib/time/slots";
 import {
   ConnectorError,
   type AgendaConnector,
@@ -55,15 +56,11 @@ const POLL_DELAY_MS = 400;
 function claveDeToken(creds: GoogleCreds): string {
   // `JSON.stringify` del array y no un separador a mano: los valores son
   // opacos y una concatenación cruda podría colisionar entre credenciales
-  // distintas. Aquí la ambigüedad la resuelve el propio formato.
+  // distintas. Se omite `calendarId` para compartir el mismo access token entre
+  // los distintos calendarios (doctores) de la misma cuenta de Google.
   return createHash("sha256")
     .update(
-      JSON.stringify([
-        creds.clientId,
-        creds.clientSecret,
-        creds.refreshToken,
-        creds.calendarId,
-      ])
+      JSON.stringify([creds.clientId, creds.clientSecret, creds.refreshToken])
     )
     .digest("hex");
 }
@@ -277,6 +274,185 @@ export const googleConnector: AgendaConnector<GoogleCreds> = {
     }
   },
 };
+
+export type GoogleCalendarSummary = {
+  id: string;
+  summary: string;
+  primary: boolean;
+  backgroundColor: string | null;
+};
+
+export type GoogleBusyEventItem = {
+  id?: string;
+  status?: string;
+  transparency?: string;
+  start?: { dateTime?: string; date?: string };
+  end?: { dateTime?: string; date?: string };
+};
+
+function parseAllDayBoundary(dateIso: string, timezone: string): Date | null {
+  const local = zonedWallClockToUtc(dateIso, "00:00", timezone);
+  if (local) return local;
+  const fallback = Date.parse(`${dateIso}T00:00:00.000Z`);
+  return Number.isNaN(fallback) ? null : new Date(fallback);
+}
+
+/**
+ * PURA: convierte eventos de Google Calendar en intervalos ocupados UTC.
+ * Omite eventos cancelados, los marcados como "Disponible" (`transparent`),
+ * y el evento de la cita que se está reprogramando (`excludeExternalId`).
+ */
+export function googleEventsToBusySlots(
+  items: GoogleBusyEventItem[],
+  timezone: string,
+  excludeExternalId?: string | null
+): SlotUtc[] {
+  const out: SlotUtc[] = [];
+  for (const item of items) {
+    if (item.status === "cancelled") continue;
+    if (item.transparency === "transparent") continue;
+    if (excludeExternalId && item.id === excludeExternalId) continue;
+
+    let startMs = Number.NaN;
+    let endMs = Number.NaN;
+    if (item.start?.dateTime && item.end?.dateTime) {
+      startMs = Date.parse(item.start.dateTime);
+      endMs = Date.parse(item.end.dateTime);
+    } else if (item.start?.date && item.end?.date) {
+      const s = parseAllDayBoundary(item.start.date, timezone);
+      const e = parseAllDayBoundary(item.end.date, timezone);
+      if (s && e) {
+        startMs = s.getTime();
+        endMs = e.getTime();
+      }
+    }
+
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+      continue;
+    }
+    out.push({
+      startUtc: new Date(startMs).toISOString(),
+      endUtc: new Date(endMs).toISOString(),
+    });
+  }
+  return out;
+}
+
+const DEFAULT_BUSY_TIMEOUT_MS = 4000;
+const BUSY_CACHE_TTL_MS = 30_000;
+
+type CachedBusyEntry = { slots: SlotUtc[]; expiresAtMs: number };
+const globalForGoogleBusy = globalThis as unknown as {
+  __googleBusyCache?: Map<string, CachedBusyEntry>;
+};
+
+function busyCache(): Map<string, CachedBusyEntry> {
+  if (!globalForGoogleBusy.__googleBusyCache) {
+    globalForGoogleBusy.__googleBusyCache = new Map();
+  }
+  return globalForGoogleBusy.__googleBusyCache;
+}
+
+export function getCachedGoogleBusy(key: string): SlotUtc[] | null {
+  const hit = busyCache().get(key);
+  if (!hit) return null;
+  if (hit.expiresAtMs <= Date.now()) {
+    busyCache().delete(key);
+    return null;
+  }
+  return hit.slots;
+}
+
+export function setCachedGoogleBusy(
+  key: string,
+  slots: SlotUtc[],
+  ttlMs = BUSY_CACHE_TTL_MS
+): void {
+  busyCache().set(key, { slots, expiresAtMs: Date.now() + ttlMs });
+}
+
+export function clearGoogleBusyCache(orgPrefix?: string): void {
+  const cache = busyCache();
+  if (!orgPrefix) {
+    cache.clear();
+    return;
+  }
+  const prefix = `${orgPrefix}:`;
+  for (const k of cache.keys()) {
+    if (k.startsWith(prefix)) cache.delete(k);
+  }
+}
+
+export async function getGoogleBusyIntervals(
+  creds: GoogleCreds,
+  opts: {
+    fromUtc: Date;
+    toUtc: Date;
+    timezone: string;
+    excludeExternalId?: string | null;
+    timeoutMs?: number;
+  }
+): Promise<SlotUtc[]> {
+  const qs = new URLSearchParams({
+    timeMin: opts.fromUtc.toISOString(),
+    timeMax: opts.toUtc.toISOString(),
+    singleEvents: "true",
+    orderBy: "startTime",
+    maxResults: "250",
+    fields: "items(id,status,transparency,start,end)",
+  });
+  const data = (await googleFetch(creds, `${eventsPath(creds)}?${qs}`, {
+    signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS),
+  })) as { items?: GoogleBusyEventItem[] } | null;
+
+  return googleEventsToBusySlots(
+    data?.items ?? [],
+    opts.timezone,
+    opts.excludeExternalId
+  );
+}
+
+export async function listGoogleCalendars(creds: GoogleCreds): Promise<{
+  calendars: GoogleCalendarSummary[];
+  scopeLimited: boolean;
+}> {
+  try {
+    const data = (await googleFetch(
+      creds,
+      "/users/me/calendarList?minAccessRole=writer",
+      { signal: AbortSignal.timeout(5000) }
+    )) as {
+      items?: {
+        id?: string;
+        summary?: string;
+        primary?: boolean;
+        backgroundColor?: string;
+      }[];
+    } | null;
+
+    const calendars: GoogleCalendarSummary[] = (data?.items ?? [])
+      .filter((c): c is { id: string; summary?: string; primary?: boolean; backgroundColor?: string } =>
+        Boolean(c.id)
+      )
+      .map((c) => ({
+        id: c.id,
+        summary: c.summary?.trim() || c.id,
+        primary: Boolean(c.primary),
+        backgroundColor: c.backgroundColor ?? null,
+      }))
+      .sort((a, b) => {
+        if (a.primary !== b.primary) return a.primary ? -1 : 1;
+        return a.summary.localeCompare(b.summary, "es");
+      });
+
+    return { calendars, scopeLimited: false };
+  } catch (err) {
+    if (err instanceof ConnectorError && err.status === 403) {
+      return { calendars: [], scopeLimited: true };
+    }
+    throw err;
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

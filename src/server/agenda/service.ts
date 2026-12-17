@@ -22,6 +22,7 @@ import {
   bindConnector,
   markConnectorAuthError,
 } from "@/server/agenda/connectors";
+import { clearGoogleBusyCache } from "@/server/agenda/connectors/google";
 import { ConnectorError } from "@/server/agenda/connectors/types";
 import { moveLeadToStage } from "@/server/leads/stage-history";
 import { publish } from "@/server/events/bus";
@@ -85,17 +86,29 @@ async function resolveAgendaContext(
   organizationId: string,
   agendaId?: string | null,
   opts?: { allowMissing?: boolean }
-): Promise<{ settings: CalendarSettings; agendaName: string | null }> {
+): Promise<{
+  settings: CalendarSettings;
+  agendaName: string | null;
+  googleCalendarId: string | null;
+}> {
   if (agendaId) {
     const agenda = await getAgendaById(organizationId, agendaId);
     if (agenda) {
-      return { settings: agendaToSettings(agenda), agendaName: agenda.name };
+      return {
+        settings: agendaToSettings(agenda),
+        agendaName: agenda.name,
+        googleCalendarId: agenda.googleCalendarId,
+      };
     }
     if (!opts?.allowMissing) {
       throw new BookingError("not_found", "Calendario no encontrado");
     }
   }
-  return { settings: await getSettings(organizationId), agendaName: null };
+  return {
+    settings: await getSettings(organizationId),
+    agendaName: null,
+    googleCalendarId: null,
+  };
 }
 
 export async function createSessionBooking(input: {
@@ -173,7 +186,7 @@ export async function createSessionBooking(input: {
   }
 
   const agendaId = input.agendaId ?? matchedOffer?.agendaId ?? null;
-  const { settings, agendaName } = await resolveAgendaContext(
+  const { settings, agendaName, googleCalendarId } = await resolveAgendaContext(
     input.organizationId,
     agendaId
   );
@@ -183,6 +196,7 @@ export async function createSessionBooking(input: {
     now: input.now,
     settings,
     agendaId,
+    googleCalendarId,
   });
   if (!slot) {
     throw new BookingError(
@@ -193,6 +207,7 @@ export async function createSessionBooking(input: {
         agendaId,
         settings,
         agendaName,
+        googleCalendarId,
       })
     );
   }
@@ -245,11 +260,14 @@ export async function createSessionBooking(input: {
           agendaId,
           settings,
           agendaName,
+          googleCalendarId,
         })
       );
     }
     throw err;
   }
+
+  clearGoogleBusyCache(input.organizationId);
 
   // La oferta cumplió su propósito.
   if (input.conversationId) {
@@ -261,7 +279,10 @@ export async function createSessionBooking(input: {
   }
 
   // Efectos secundarios: ninguno puede revertir la cita.
-  const delivered = await deliverMeeting(booking, settings, contactName);
+  const delivered = await deliverMeeting(booking, settings, contactName, {
+    googleCalendarId,
+    agendaName,
+  });
   await advanceLeadStage(
     input.organizationId,
     contactId,
@@ -343,17 +364,25 @@ export async function rescheduleBooking(input: {
 
   const targetAgendaId =
     input.agendaId !== undefined ? input.agendaId : booking.agendaId;
-  const { settings, agendaName } = await resolveAgendaContext(
+  const agendaChanged = targetAgendaId !== booking.agendaId;
+  const targetCtx = await resolveAgendaContext(
     input.organizationId,
     targetAgendaId,
     { allowMissing: true }
   );
+  const prevCtx = agendaChanged
+    ? await resolveAgendaContext(input.organizationId, booking.agendaId, {
+        allowMissing: true,
+      })
+    : targetCtx;
+  const { settings, agendaName, googleCalendarId } = targetCtx;
   // excludeBookingId: la propia cita no debe bloquearse a sí misma.
   const slot = await findSlot(input.organizationId, input.startUtc, {
     excludeBookingId: booking.id,
     now: input.now,
     settings,
     agendaId: targetAgendaId,
+    googleCalendarId,
   });
   if (!slot) {
     throw new BookingError("slot_taken", "Ese horario ya no está disponible");
@@ -361,7 +390,6 @@ export async function rescheduleBooking(input: {
 
   let next: BookingRow;
   try {
-    const agendaChanged = targetAgendaId !== booking.agendaId;
     const updated = await db
       .update(schema.booking)
       .set({
@@ -381,16 +409,48 @@ export async function rescheduleBooking(input: {
     throw err;
   }
 
-  // Mover la reunión en el proveedor conserva el enlace: es la MISMA reunión,
-  // en otra hora. Un fallo aquí no deshace nada — el enlace anterior sigue
-  // sirviendo en la práctica.
-  await withConnector(next, settings, async (conn, externalRef) => {
-    await conn.updateMeeting(externalRef, {
-      startUtc: slot.startUtc,
-      durationMinutes: next.durationMinutes,
-      timezone: settings.timezone,
-    });
-  });
+  clearGoogleBusyCache(input.organizationId);
+
+  const connectorId = (next.connector ?? settings.connector) as ConnectorId;
+  const switchedGoogleCalendar =
+    agendaChanged &&
+    connectorId === "google" &&
+    prevCtx.googleCalendarId !== googleCalendarId &&
+    Boolean(booking.externalRef);
+
+  if (switchedGoogleCalendar) {
+    await withConnector(
+      booking,
+      prevCtx.settings,
+      (conn, externalRef) => conn.deleteMeeting(externalRef),
+      { googleCalendarId: prevCtx.googleCalendarId }
+    );
+    const contactName = next.contactId
+      ? await getContactName(input.organizationId, next.contactId)
+      : "";
+    next = await deliverMeeting(
+      { ...next, externalRef: null },
+      settings,
+      contactName,
+      { googleCalendarId, agendaName }
+    );
+  } else {
+    // Mover la reunión en el proveedor conserva el enlace: es la MISMA reunión,
+    // en otra hora. Un fallo aquí no deshace nada — el enlace anterior sigue
+    // sirviendo en la práctica.
+    await withConnector(
+      next,
+      settings,
+      async (conn, externalRef) => {
+        await conn.updateMeeting(externalRef, {
+          startUtc: slot.startUtc,
+          durationMinutes: next.durationMinutes,
+          timezone: settings.timezone,
+        });
+      },
+      { googleCalendarId }
+    );
+  }
 
   publish(input.organizationId, {
     type: "booking.updated",
@@ -495,10 +555,21 @@ export async function cancelBooking(input: {
     .set({ status: "cancelada", updatedAt: new Date() })
     .where(eq(schema.booking.id, booking.id));
 
-  const settings = await getSettings(input.organizationId);
-  await withConnector(booking, settings, async (conn, externalRef) => {
-    await conn.deleteMeeting(externalRef);
-  });
+  clearGoogleBusyCache(input.organizationId);
+
+  const { settings, googleCalendarId } = await resolveAgendaContext(
+    input.organizationId,
+    booking.agendaId,
+    { allowMissing: true }
+  );
+  await withConnector(
+    booking,
+    settings,
+    async (conn, externalRef) => {
+      await conn.deleteMeeting(externalRef);
+    },
+    { googleCalendarId }
+  );
 
   publish(input.organizationId, {
     type: "booking.updated",
@@ -546,21 +617,32 @@ export async function retryMeetingLink(input: {
   if (!booking.linkPending) {
     throw new BookingError("invalid", "Esta cita no tiene un enlace pendiente");
   }
-  const settings = await getSettings(input.organizationId);
+  const { settings, agendaName, googleCalendarId } = await resolveAgendaContext(
+    input.organizationId,
+    booking.agendaId,
+    { allowMissing: true }
+  );
   const contactName = booking.contactId
     ? await getContactName(input.organizationId, booking.contactId)
     : "";
-  const delivered = await deliverMeeting(booking, settings, contactName);
+  const delivered = await deliverMeeting(booking, settings, contactName, {
+    googleCalendarId,
+    agendaName,
+  });
 
   publish(input.organizationId, {
     type: "booking.updated",
     data: { bookingId: delivered.id },
   });
+  const baseLabel = labelInTz(
+    delivered.scheduledAt.toISOString(),
+    settings.timezone
+  );
   return {
     booking: delivered,
     meetingLink: delivered.meetingLink,
     linkPending: delivered.linkPending,
-    label: labelInTz(delivered.scheduledAt.toISOString(), settings.timezone),
+    label: agendaName ? `${baseLabel} con ${agendaName}` : baseLabel,
   };
 }
 
@@ -574,7 +656,8 @@ export async function retryMeetingLink(input: {
 async function deliverMeeting(
   booking: BookingRow,
   settings: CalendarSettings,
-  contactName: string
+  contactName: string,
+  opts?: { googleCalendarId?: string | null; agendaName?: string | null }
 ): Promise<BookingRow> {
   if (booking.isTest) return booking;
   const connectorId = (booking.connector ?? settings.connector) as ConnectorId;
@@ -583,8 +666,14 @@ async function deliverMeeting(
     const conn = await bindConnector(
       booking.organizationId,
       connectorId,
-      settings
+      settings,
+      { googleCalendarId: opts?.googleCalendarId }
     );
+
+    const topicBase = contactName ? `Cita — ${contactName}` : "Cita";
+    const topic = opts?.agendaName
+      ? `${topicBase} (${opts.agendaName})`
+      : topicBase;
 
     // Si la cita YA tiene reunión, esto es un reintento: se vuelve a leer, no
     // se crea otra. Sin esta rama, reintentar el enlace de un evento de Google
@@ -593,7 +682,7 @@ async function deliverMeeting(
       booking.externalRef && conn.refreshMeeting
         ? await conn.refreshMeeting(booking.externalRef)
         : await conn.createMeeting({
-            topic: contactName ? `Cita — ${contactName}` : "Cita",
+            topic,
             startUtc: booking.scheduledAt.toISOString(),
             durationMinutes: booking.durationMinutes,
             timezone: settings.timezone,
@@ -656,7 +745,8 @@ async function withConnector(
   run: (
     conn: Awaited<ReturnType<typeof bindConnector>>,
     externalRef: string
-  ) => Promise<void>
+  ) => Promise<void>,
+  opts?: { googleCalendarId?: string | null }
 ): Promise<void> {
   if (booking.isTest || !booking.externalRef) return;
   const connectorId = (booking.connector ?? settings.connector) as ConnectorId;
@@ -664,7 +754,8 @@ async function withConnector(
     const conn = await bindConnector(
       booking.organizationId,
       connectorId,
-      settings
+      settings,
+      opts
     );
     await run(conn, booking.externalRef);
   } catch (err) {
@@ -690,6 +781,7 @@ async function refreshOffer(
     agendaId?: string | null;
     settings?: CalendarSettings;
     agendaName?: string | null;
+    googleCalendarId?: string | null;
   }
 ): Promise<OfferedSlot[]> {
   let fresh: AvailableSlot[] = [];
@@ -699,6 +791,7 @@ async function refreshOffer(
         now: opts.now,
         agendaId: opts.agendaId,
         settings: opts.settings,
+        googleCalendarId: opts.googleCalendarId,
       })
     ).slice(0, FRESH_ALTERNATIVES);
   } catch (err) {

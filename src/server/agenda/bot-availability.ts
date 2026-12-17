@@ -100,6 +100,7 @@ export async function queryBotAvailability(input: {
           settings,
           now,
           agendaId: agenda.id,
+          googleCalendarId: agenda.googleCalendarId,
           ...(date ? { fromISO: date, toISO: date } : {}),
         })
       : [];
@@ -158,6 +159,7 @@ export async function queryBotAvailability(input: {
           settings,
           now,
           agendaId: agenda.id,
+          googleCalendarId: agenda.googleCalendarId,
           ...(date ? { fromISO: date, toISO: date } : {}),
         });
         return withAgendaTag(raw, agenda);
