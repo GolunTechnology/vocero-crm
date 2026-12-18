@@ -1,4 +1,5 @@
 import { apiError, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { getConversation } from "@/server/inbox/queries";
 import { SendError, sendMediaMessage } from "@/server/inbox/send";
 import { pausarIaTrasEnvioDeLaBandeja } from "@/server/inbox/pausa-manual";
@@ -29,6 +30,11 @@ const SEND_ERROR_STATUS: Record<SendError["code"], number> = {
  * tamaño ocurre ANTES de tocar Graph (413/415 con el límite en el mensaje).
  */
 export const POST = withAuth(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   const conv = await getConversation(session.organizationId, id);
   if (!conv) return apiError(404, "not_found", "Conversación no encontrada");

@@ -5,6 +5,8 @@ import {
 } from "@/server/channels/capabilities";
 import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
+import { isDoctor } from "@/lib/auth/roles";
+import { canDoctorReadConversation, forbidDoctor } from "@/server/auth/doctor";
 import { getConversation, listMessages } from "@/server/inbox/queries";
 import { serializeMessage } from "@/server/inbox/ingest";
 import { resolverCitas } from "@/server/inbox/quotes";
@@ -17,6 +19,16 @@ type Params = { params: Promise<{ id: string }> };
 
 export const GET = conSesion(async (session, req: Request, ctx: Params) => {
   const { id } = await ctx.params;
+  if (
+    isDoctor(session.role) &&
+    !(await canDoctorReadConversation(session.organizationId, session.userId, id))
+  ) {
+    return apiError(
+      403,
+      "forbidden",
+      "Solo puedes ver chats de pacientes con cita en tu agenda"
+    );
+  }
   const row = await getConversation(session.organizationId, id);
   if (!row) return apiError(404, "not_found", "Conversación no encontrada");
 
@@ -104,6 +116,11 @@ const SEND_ERROR_STATUS: Record<SendError["code"], number> = {
 };
 
 export const POST = conSesion(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   const body = await parseBody(req, sendSchema);
   if (!body.ok) return body.response;

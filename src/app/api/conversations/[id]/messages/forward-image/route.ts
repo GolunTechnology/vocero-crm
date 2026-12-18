@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { getConversation } from "@/server/inbox/queries";
 import { capabilitiesFor } from "@/server/channels/capabilities";
 import { ForwardImageError, forwardImage } from "@/server/inbox/forward-image";
@@ -39,6 +40,11 @@ const SEND_ERROR_STATUS: Record<SendError["code"], number> = {
  * la organización de la sesión; lo ajeno o inexistente es 404.
  */
 export const POST = withAuth(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   const target = await getConversation(session.organizationId, id);
   if (!target) return apiError(404, "not_found", "Conversación no encontrada");

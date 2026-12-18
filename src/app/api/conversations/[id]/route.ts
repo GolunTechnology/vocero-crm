@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { canConfigure } from "@/lib/auth/roles";
 import { newId } from "@/lib/db/ids";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { construirEventoOlvido } from "@/server/brains/contract";
 import { avisarOlvido, type ResultadoOlvido } from "@/server/brains/deliver";
 import { publish } from "@/server/events/bus";
@@ -21,6 +22,11 @@ const patchSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   const body = await parseBody(req, patchSchema);
   if (!body.ok) return body.response;

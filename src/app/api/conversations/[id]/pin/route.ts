@@ -1,4 +1,5 @@
 import { apiError, withAuth } from "@/lib/api";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { PinError, pinConversation, unpinConversation } from "@/server/inbox/pins";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,11 @@ function responder(err: unknown): Response {
 }
 
 export const POST = withAuth(async (session, _req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   try {
     const { pinnedAt } = await pinConversation(session.organizationId, session.userId, id);
@@ -25,6 +31,11 @@ export const POST = withAuth(async (session, _req: Request, ctx: Params) => {
 });
 
 export const DELETE = withAuth(async (session, _req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   try {
     await unpinConversation(session.organizationId, session.userId, id);

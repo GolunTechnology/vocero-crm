@@ -59,6 +59,7 @@ export function appNavGroups({
   if (isDoctor(role)) {
     const items: NavItem[] = [];
     if (agenda) items.push({ href: "/bookings", label: "Mis citas", icon: CalendarDays });
+    items.push({ href: "/inbox", label: "Mis chats", icon: Inbox });
     if (agenda) items.push({ href: "/settings/calendar", label: "Mi agenda", icon: Settings });
     items.push({ href: "/agent", label: "Mi conocimiento", icon: Sparkles });
     return [{ title: "Mi consulta", items }];

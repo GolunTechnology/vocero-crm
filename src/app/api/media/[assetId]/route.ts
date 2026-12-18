@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { apiError, withAuth } from "@/lib/api";
+import { isDoctor } from "@/lib/auth/roles";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
+import { getDoctorBookedConversationIds } from "@/server/auth/doctor";
 import { ensureAssetAvailable, leerAdjunto } from "@/server/whatsapp/media";
 import { mediaResponseHeaders } from "@/server/whatsapp/media-headers";
 
@@ -35,6 +37,25 @@ export const GET = withAuth(async (session, _req: Request, ctx: Params) => {
     .limit(1);
   let asset = rows[0];
   if (!asset) return apiError(404, "not_found", "Adjunto no encontrado");
+
+  if (isDoctor(session.role)) {
+    const [allowed, msgRows] = await Promise.all([
+      getDoctorBookedConversationIds(session.organizationId, session.userId),
+      db
+        .select({ conversationId: schema.message.conversationId })
+        .from(schema.message)
+        .where(
+          scoped(
+            schema.message.organizationId,
+            session.organizationId,
+            eq(schema.message.mediaAssetId, assetId)
+          )
+        ),
+    ]);
+    if (!msgRows.some((m) => allowed.has(m.conversationId))) {
+      return apiError(403, "forbidden", "No tienes acceso a este adjunto");
+    }
+  }
 
   if (asset.kind === "location" || asset.kind === "contacts") {
     // Sin binario: el payload viaja en el DTO del mensaje.

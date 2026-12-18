@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { emojiValido } from "@/lib/reacciones";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { reaccionar, ReaccionError, REACCION_ERROR_STATUS } from "@/server/inbox/reacciones";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,11 @@ const schema = z
  * otra organización es 404. Reaccionar no pausa la IA: no es una respuesta.
  */
 export const POST = withAuth(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id, messageId } = await ctx.params;
   const body = await parseBody(req, schema);
   if (!body.ok) return body.response;

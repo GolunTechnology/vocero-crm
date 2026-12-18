@@ -99,6 +99,7 @@ export function ConversationList({
   conversations: conversationsProp,
   channels,
   selectedId,
+  readOnly = false,
   onSelect,
   onSeeded,
   onTogglePin,
@@ -108,6 +109,7 @@ export function ConversationList({
   /** Canales encendidos en esta instancia (ADR-001). */
   channels: readonly Channel[];
   selectedId: string | null;
+  readOnly?: boolean;
   onSelect: (id: string) => void;
   onSeeded: () => void;
   /** 070 — Fijar o desfijar el chat (de cada usuario). */
@@ -304,7 +306,9 @@ export function ConversationList({
       <div className="flex min-h-0 flex-1 flex-col bg-background lg:tarjeta lg:overflow-hidden">
       <header className="border-b px-4 pb-3 pt-3.5">
         <div className="flex items-center gap-2">
-          <h2 className="text-[17px] font-bold tracking-tight">Bandeja</h2>
+          <h2 className="text-[17px] font-bold tracking-tight">
+            {readOnly ? "Mis chats" : "Bandeja"}
+          </h2>
           <span className="font-mono text-[12px] text-text-3">{conversations.length}</span>
           {multiChannel && (
             <div className="ml-auto flex items-center gap-1">
@@ -345,7 +349,14 @@ export function ConversationList({
       {/* 052 (enmienda) — «Todas | No leídas» y un solo botón «Filtrar»: la
           etapa, «Por vencer» y «De anuncios» viven en su menú, y lo elegido
           se ve abajo como etiquetas que se quitan con ✕. */}
-      <div className="border-b px-4">
+      {readOnly ? (
+        <div className="border-b px-4 py-2">
+          <p className="text-xs text-muted-foreground">
+            Chats de pacientes agendados contigo (solo lectura)
+          </p>
+        </div>
+      ) : (
+        <div className="border-b px-4">
         {/* 077 — Con «Esperando» son tres pestañas: más juntas, y «Filtrar»
             queda en su icono para que quepa en el celular. */}
         <div className="flex items-center gap-2">
@@ -464,7 +475,7 @@ export function ConversationList({
           </div>
         </div>
 
-        {nFiltros > 0 && (
+          {nFiltros > 0 && (
           <div className="flex flex-wrap gap-1.5 pb-2.5">
             {stage !== "all" && (
               <FiltroPuesto texto={`Etapa: ${stage}`} onQuitar={() => setStage("all")} />
@@ -478,6 +489,7 @@ export function ConversationList({
           </div>
         )}
       </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         {/* 079 — Desde 3 letras, los mensajes van en su propia sección, debajo:
@@ -486,7 +498,16 @@ export function ConversationList({
         {loading ? (
           <p className="p-6 text-center text-xs text-text-3">Cargando…</p>
         ) : conversations.length === 0 ? (
-          <InboxEmptyState onSeeded={onSeeded} channels={channels} />
+          readOnly ? (
+            <EmptyState
+              icon={Inbox}
+              className="h-full"
+              title="Sin chats de pacientes todavía"
+              description="Aquí aparecerán las conversaciones de los pacientes que agenden cita contigo."
+            />
+          ) : (
+            <InboxEmptyState onSeeded={onSeeded} channels={channels} />
+          )
         ) : visible.length === 0 ? (
           <p className="p-6 text-center text-xs text-text-3">
             {/* 028: un canal en el que nadie ha escrito no es una búsqueda fallida. */}
@@ -503,7 +524,7 @@ export function ConversationList({
         ) : (
           <ul data-lista-chats>
             {visible.map((c) => {
-              const unread = c.unreadCount > 0;
+              const unread = !readOnly && c.unreadCount > 0;
               const active = selectedId === c.id;
               const minutos = estaEsperando(c, ahora) ? minutosDeEspera(c.espera!.desde, ahora) : null;
               return (

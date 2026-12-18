@@ -1,6 +1,7 @@
 import { conSesion } from "@/server/http/compartido";
 import { apiError, parseBody } from "@/lib/api";
-import { canConfigure } from "@/lib/auth/roles";
+import { canConfigure, isDoctor } from "@/lib/auth/roles";
+import { canDoctorReadConversation, forbidDoctor } from "@/server/auth/doctor";
 import { crearNota, listarNotas, NotaError, notaSchema } from "@/server/notas";
 
 
@@ -9,6 +10,16 @@ type Params = { params: Promise<{ id: string }> };
 /** 050 — Las notas internas de la conversación, por hora. */
 export const GET = conSesion(async (session, _req: Request, ctx: Params) => {
   const { id } = await ctx.params;
+  if (
+    isDoctor(session.role) &&
+    !(await canDoctorReadConversation(session.organizationId, session.userId, id))
+  ) {
+    return apiError(
+      403,
+      "forbidden",
+      "Solo puedes ver chats de pacientes con cita en tu agenda"
+    );
+  }
   try {
     const quien = { ...session, configura: canConfigure(session.role) };
     return Response.json({ notas: await listarNotas(quien, id) });
@@ -20,6 +31,11 @@ export const GET = conSesion(async (session, _req: Request, ctx: Params) => {
 
 /** Escribir una nota: cualquiera del equipo. No envía nada al cliente. */
 export const POST = conSesion(async (session, req: Request, ctx: Params) => {
+  const denied = forbidDoctor(
+    session,
+    "Los doctores tienen acceso solo de lectura a los chats"
+  );
+  if (denied) return denied;
   const { id } = await ctx.params;
   const body = await parseBody(req, notaSchema);
   if (!body.ok) return body.response;

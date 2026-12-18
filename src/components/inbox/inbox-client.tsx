@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ChevronLeft, PanelRight } from "lucide-react";
+import { ChevronLeft, Lock, PanelRight } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { cn, formatPhone } from "@/lib/utils";
 import { ContactAvatar } from "@/components/avatar";
 import type { NotaDto } from "@/lib/notas";
@@ -55,10 +56,13 @@ const isWideEnoughForPanel = () =>
 export function InboxClient({
   channels,
   canDelete = false,
+  readOnly = false,
 }: {
   channels: readonly Channel[];
   /** 026 — Eliminar es irreversible: solo quien administra ve la opción. */
   canDelete?: boolean;
+  /** Slice 9 — Doctores leen chats de pacientes agendados con ellos sin responder. */
+  readOnly?: boolean;
 }) {
   const multiChannel = channels.length > 1;
   const [conversations, setConversations] = useState<ConversationDto[] | null>(
@@ -88,9 +92,9 @@ export function InboxClient({
   const [detailRev, setDetailRev] = useState(0);
 
   useEffect(() => {
-    if (!isWideEnoughForPanel()) return;
+    if (readOnly || !isWideEnoughForPanel()) return;
     setPanelOpen(localStorage.getItem("vocero.panelOpen") !== "false");
-  }, []);
+  }, [readOnly]);
   const togglePanel = useCallback((open: boolean) => {
     setPanelOpen(open);
     // La preferencia es de escritorio: abrir el cajón en el teléfono no debe
@@ -167,13 +171,15 @@ export function InboxClient({
       void refetchMessages(id);
       void refetchNotas(id);
       void refetchEventos(id);
-      void fetch(`/api/conversations/${id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ markRead: true }),
-      });
+      if (!readOnly) {
+        void fetch(`/api/conversations/${id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ markRead: true }),
+        });
+      }
     },
-    [refetchMessages, refetchNotas, refetchEventos]
+    [readOnly, refetchMessages, refetchNotas, refetchEventos]
   );
 
   // 079 — Mensaje al que saltar, elegido en el buscador de la Bandeja.
@@ -246,11 +252,13 @@ export function InboxClient({
         setMessages((prev) =>
           prev.some((x) => x.id === m.id) ? prev : [...prev, m]
         );
-        void fetch(`/api/conversations/${conversationId}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ markRead: true }),
-        });
+        if (!readOnly) {
+          void fetch(`/api/conversations/${conversationId}`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ markRead: true }),
+          });
+        }
       }
       void refetchJunta();
       // Un entrante nuevo puede crear/mover el lead: refresca el panel.
@@ -519,8 +527,9 @@ export function InboxClient({
           conversations={conversations}
           channels={channels}
           selectedId={selectedId}
+          readOnly={readOnly}
           onSelect={elegirConversacion}
-          onTogglePin={(c) => void fijar.toggle(c)}
+          onTogglePin={readOnly ? undefined : (c) => void fijar.toggle(c)}
           onSeeded={() => void refetchConversations()}
           onOpenMessage={abrirMensaje}
         />
@@ -579,21 +588,50 @@ export function InboxClient({
                   </p>
                 </div>
               </div>
-              <PinHeaderButton
-                pinned={Boolean(selected.pinnedAt)}
-                onToggle={() => void fijar.toggle(selected)}
-              />
-              {!panelOpen && (
-                <button
-                  onClick={() => togglePanel(true)}
-                  aria-label="Mostrar detalles"
-                  className="shrink-0 rounded-full border border-border-strong p-1.5 text-text-3 transition-colors hover:border-text-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <PanelRight className="h-4 w-4" strokeWidth={1.7} />
-                </button>
+              {readOnly ? (
+                <Badge variant="secondary" className="shrink-0 gap-1 text-xs">
+                  <Lock className="h-3 w-3" /> Solo lectura
+                </Badge>
+              ) : (
+                <>
+                  <PinHeaderButton
+                    pinned={Boolean(selected.pinnedAt)}
+                    onToggle={() => void fijar.toggle(selected)}
+                  />
+                  {!panelOpen && (
+                    <button
+                      onClick={() => togglePanel(true)}
+                      aria-label="Mostrar detalles"
+                      className="shrink-0 rounded-full border border-border-strong p-1.5 text-text-3 transition-colors hover:border-text-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <PanelRight className="h-4 w-4" strokeWidth={1.7} />
+                    </button>
+                  )}
+                </>
               )}
             </header>
-            <Composer
+            {readOnly ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:tarjeta">
+                <MessageThread
+                  irA={salto?.conversationId === selected.id ? salto : null}
+                  messages={messages}
+                  notas={notas}
+                  eventos={eventos}
+                  contactName={selected.contact.name}
+                  conversations={[]}
+                />
+                <div
+                  data-readonly-banner
+                  className="flex items-center justify-center gap-2 border-t bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground"
+                >
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Modo solo lectura — las respuestas a pacientes las gestiona la clínica.
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <Composer
               // 028: uno por conversación. Sin la llave, el borrador, el adjunto
               // elegido y el panel abierto pasaban a la siguiente conversación.
               // 043: el hilo va dentro (la zona donde se suelta una imagen es
@@ -671,55 +709,62 @@ export function InboxClient({
                 }}
               />
             </Composer>
+            )}
           </>
         ) : (
           <div className="thread-bg flex flex-1 flex-col items-center justify-center gap-2 bg-chat px-6 text-center lg:tarjeta">
             <p className="font-serif text-[24px] italic leading-tight text-text-2">
               Elige una conversación para ver el hilo
             </p>
-            <p className="kicker">Bandeja · tiempo real</p>
+            <p className="kicker">
+              {readOnly ? "Mis chats · solo lectura" : "Bandeja · tiempo real"}
+            </p>
           </div>
         )}
       </section>
 
-      {/* Velo del cajón de detalles (solo donde no caben tres columnas). */}
-      {panelOpen && selected && (
-        <button
-          aria-label="Cerrar los detalles"
-          tabIndex={-1}
-          onClick={() => togglePanel(false)}
-          className="fixed inset-0 z-30 bg-overlay xl:hidden"
-        />
-      )}
-
-      <section
-        className={cn(
-          "shrink-0 overflow-hidden border-l transition-[width] duration-200 xl:tarjeta xl:border-l-0",
-          // Debajo de xl no hay ancho para una tercera columna: el panel se
-          // vuelve un cajón que entra desde la derecha, encima del hilo.
-          "max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-40 max-xl:w-auto max-xl:bg-popover max-xl:transition-transform",
-          panelOpen && selected
-            ? "w-[320px] max-xl:translate-x-0 max-xl:shadow-pop"
-            : "w-0 border-l-0 max-xl:translate-x-full xl:hidden"
-        )}
-      >
-        {selected && (
-          <div className="h-full w-[320px] max-xl:w-[min(320px,88vw)]">
-            {/* 068: `key` por conversación. Sin ella, el estado local (notas,
-                borrador de la ficha, confirmación de borrado) sobrevivía al
-                cambio de chat, y guardar en ese instante escribía las notas
-                del contacto anterior en el nuevo. */}
-            <ContactPanel
-              key={selected.id}
-              conversation={selected}
-              refreshKey={detailRev}
-              onPatchConversation={patchConversation}
-              onDeleteConversation={canDelete ? deleteConversation : undefined}
-              onClose={() => togglePanel(false)}
+      {!readOnly && (
+        <>
+          {/* Velo del cajón de detalles (solo donde no caben tres columnas). */}
+          {panelOpen && selected && (
+            <button
+              aria-label="Cerrar los detalles"
+              tabIndex={-1}
+              onClick={() => togglePanel(false)}
+              className="fixed inset-0 z-30 bg-overlay xl:hidden"
             />
-          </div>
-        )}
-      </section>
+          )}
+
+          <section
+            className={cn(
+              "shrink-0 overflow-hidden border-l transition-[width] duration-200 xl:tarjeta xl:border-l-0",
+              // Debajo de xl no hay ancho para una tercera columna: el panel se
+              // vuelve un cajón que entra desde la derecha, encima del hilo.
+              "max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-40 max-xl:w-auto max-xl:bg-popover max-xl:transition-transform",
+              panelOpen && selected
+                ? "w-[320px] max-xl:translate-x-0 max-xl:shadow-pop"
+                : "w-0 border-l-0 max-xl:translate-x-full xl:hidden"
+            )}
+          >
+            {selected && (
+              <div className="h-full w-[320px] max-xl:w-[min(320px,88vw)]">
+                {/* 068: `key` por conversación. Sin ella, el estado local (notas,
+                    borrador de la ficha, confirmación de borrado) sobrevivía al
+                    cambio de chat, y guardar en ese instante escribía las notas
+                    del contacto anterior en el nuevo. */}
+                <ContactPanel
+                  key={selected.id}
+                  conversation={selected}
+                  refreshKey={detailRev}
+                  onPatchConversation={patchConversation}
+                  onDeleteConversation={canDelete ? deleteConversation : undefined}
+                  onClose={() => togglePanel(false)}
+                />
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

@@ -72,9 +72,10 @@ describe("Slice 6: roles, navegación y permisos de doctor", () => {
   it("filtra appNavGroups y settingsSections para role=doctor sin tocar roles de staff", () => {
     const docGroups = appNavGroups({ agenda: true, role: "doctor" });
     const docHrefs = docGroups.flatMap((g) => g.items.map((i) => i.href));
-    expect(docHrefs).toEqual(["/bookings", "/settings/calendar", "/agent"]);
-    expect(docHrefs).not.toContain("/inbox");
+    expect(docHrefs).toEqual(["/bookings", "/inbox", "/settings/calendar", "/agent"]);
     expect(docHrefs).not.toContain("/pipeline");
+    expect(docHrefs).not.toContain("/contacts");
+    expect(docHrefs).not.toContain("/lab");
 
     const docSettings = settingsSections({
       agenda: true,

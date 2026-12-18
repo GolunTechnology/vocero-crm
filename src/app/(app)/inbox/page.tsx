@@ -1,14 +1,12 @@
 import { InboxClient } from "@/components/inbox/inbox-client";
-import { canConfigure } from "@/lib/auth/roles";
+import { canConfigure, isDoctor } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { CHANNEL_ORDER } from "@/lib/channels";
-import { guardStaffPage } from "@/server/auth/doctor";
 import { enabledChannels } from "@/server/channels/enabled";
 
 export const dynamic = "force-dynamic";
 
 export default async function InboxPage() {
-  await guardStaffPage();
   /**
    * 014 — Qué bandejas existen se decide en el servidor, no mirando los datos.
    * Si se dedujera de las conversaciones cargadas, la marca de canal aparecería
@@ -22,6 +20,13 @@ export default async function InboxPage() {
   // 026 — Eliminar una conversación es de quien administra el negocio. El
   // servidor lo exige en la ruta; esto solo decide si la opción se enseña.
   const session = await getSessionOrNull();
+  const doctorMode = isDoctor(session?.role);
 
-  return <InboxClient channels={channels} canDelete={canConfigure(session?.role)} />;
+  return (
+    <InboxClient
+      channels={channels}
+      canDelete={!doctorMode && canConfigure(session?.role)}
+      readOnly={doctorMode}
+    />
+  );
 }

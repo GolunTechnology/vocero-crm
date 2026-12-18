@@ -1,3 +1,4 @@
+import { isDoctor } from "@/lib/auth/roles";
 import { requireSession, UnauthorizedError } from "@/lib/auth/session";
 import { subscribe } from "@/server/events/bus";
 
@@ -21,7 +22,8 @@ export async function GET(req: Request) {
     }
     throw err;
   }
-  const { organizationId } = session;
+  const { organizationId, role } = session;
+  const doctor = isDoctor(role);
 
   let cleanup: (() => void) | null = null;
 
@@ -38,6 +40,7 @@ export async function GET(req: Request) {
       send(`: conectado\n\n`);
 
       const unsubscribe = subscribe(organizationId, (event) => {
+        if (doctor && !event.type.startsWith("booking.")) return;
         send(
           `event: ${event.type}\n` +
             `id: ${Date.now()}\n` +
