@@ -6,6 +6,7 @@ import { canConfigure } from "@/lib/auth/roles";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import { memberProfileSlug } from "@/lib/slug";
 import { getAgendaById } from "@/server/agenda/agendas";
 import { forbidDoctor } from "@/server/auth/doctor";
 
@@ -47,6 +48,7 @@ export const GET = withAuth(async (session) => {
       role: m.role,
       name: m.name,
       email: m.email,
+      slug: memberProfileSlug(m, members),
       createdAt: m.createdAt.toISOString(),
       agenda: m.agendaId
         ? { id: m.agendaId, name: m.agendaName!, color: m.agendaColor! }

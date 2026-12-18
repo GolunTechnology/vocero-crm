@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Trash2, UserPlus } from "lucide-react";
+import Link from "next/link";
+import { KeyRound, SlidersHorizontal, Trash2, UserPlus } from "lucide-react";
 import { ContactAvatar } from "@/components/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ type Member = {
   role: string;
   name: string;
   email: string;
+  slug: string;
   createdAt: string;
   agenda: { id: string; name: string; color: string } | null;
 };
@@ -338,7 +340,12 @@ export function TeamClient() {
                 <ContactAvatar name={m.name} seed={m.id} size="sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-medium">{m.name}</p>
+                    <Link
+                      href={`/doctores/${m.slug}`}
+                      className="truncate text-sm font-medium hover:text-brand-text hover:underline"
+                    >
+                      {m.name}
+                    </Link>
                     <Badge
                       variant={
                         m.role === "owner"
@@ -365,6 +372,13 @@ export function TeamClient() {
 
                 {m.role !== "owner" && (
                   <div className="flex items-center gap-1.5">
+                    <Link
+                      href={`/doctores/${m.slug}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-input bg-background px-2.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      Perfil
+                    </Link>
                     <Button
                       type="button"
                       variant="outline"

@@ -12,9 +12,20 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 const patchSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  email: z.string().trim().email().optional(),
+  role: z.enum(["member", "doctor"]).optional(),
   agendaId: z.string().trim().min(1).nullish(),
   password: z.string().min(8).max(128).optional(),
 });
+
+function isUniqueEmailError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = "code" in err ? String((err as { code?: unknown }).code) : "";
+  if (code === "23505") return true;
+  const msg = err instanceof Error ? err.message : "";
+  return /unique|duplicate/i.test(msg);
+}
 
 async function getMember(organizationId: string, memberId: string) {
   const db = getDb();
@@ -49,7 +60,64 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   const body = await parseBody(req, patchSchema);
   if (!body.ok) return body.response;
 
+  if (body.data.role !== undefined && member.role === "owner") {
+    return apiError(
+      422,
+      "invalid_action",
+      "No se puede cambiar el rol del propietario"
+    );
+  }
+
   const db = getDb();
+
+  if (body.data.name !== undefined || body.data.email !== undefined) {
+    const userSet: { name?: string; email?: string; updatedAt: Date } = {
+      updatedAt: new Date(),
+    };
+    if (body.data.name !== undefined) userSet.name = body.data.name;
+    if (body.data.email !== undefined) userSet.email = body.data.email;
+
+    try {
+      await db
+        .update(schema.user)
+        .set(userSet)
+        .where(eq(schema.user.id, member.userId));
+    } catch (err) {
+      if (isUniqueEmailError(err)) {
+        return apiError(
+          409,
+          "duplicate",
+          "Ya existe una cuenta con ese correo"
+        );
+      }
+      throw err;
+    }
+  }
+
+  if (body.data.role !== undefined && body.data.role !== member.role) {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.member)
+        .set({ role: body.data.role })
+        .where(
+          and(
+            eq(schema.member.organizationId, session.organizationId),
+            eq(schema.member.id, member.id)
+          )
+        );
+      if (body.data.role === "member" && body.data.agendaId === undefined) {
+        await tx
+          .update(schema.agenda)
+          .set({ userId: null, updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.agenda.organizationId, session.organizationId),
+              eq(schema.agenda.userId, member.userId)
+            )
+          );
+      }
+    });
+  }
 
   if (body.data.agendaId !== undefined) {
     const targetAgendaId = body.data.agendaId ?? null;

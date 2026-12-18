@@ -134,7 +134,20 @@ function ColorPicker({
   );
 }
 
-export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
+export function AgendaClient({
+  doctorMode = false,
+  lockedAgendaId = null,
+  onAgendaUpdated,
+}: {
+  doctorMode?: boolean;
+  lockedAgendaId?: string | null;
+  onAgendaUpdated?: (agenda: {
+    id: string;
+    name: string;
+    color: string;
+    description: string | null;
+  }) => void;
+}) {
   const [globalSettings, setGlobalSettings] = useState<Settings | null>(null);
   const [agendas, setAgendas] = useState<AgendaItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -267,25 +280,29 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
         setAgendas(loadedAgendas);
       }
       if (loadedAgendas.length > 0) {
-        const first = loadedAgendas[0]!;
-        setSelectedId(first.id);
-        setDraft(toSettings(first));
-        setAgendaMeta({
-          name: first.name,
-          description: first.description ?? "",
-          color: first.color,
-          active: first.active,
-          googleCalendarId: first.googleCalendarId ?? "",
-        });
-        void refreshPreview(first.id);
-      } else if (!doctorMode) {
+        const target = lockedAgendaId
+          ? (loadedAgendas.find((a) => a.id === lockedAgendaId) ?? null)
+          : loadedAgendas[0]!;
+        if (target) {
+          setSelectedId(target.id);
+          setDraft(toSettings(target));
+          setAgendaMeta({
+            name: target.name,
+            description: target.description ?? "",
+            color: target.color,
+            active: target.active,
+            googleCalendarId: target.googleCalendarId ?? "",
+          });
+          void refreshPreview(target.id);
+        }
+      } else if (!doctorMode && !lockedAgendaId) {
         setSelectedId(null);
         setDraft(loadedGlobal);
         void refreshPreview(null);
       }
       setLoadedInit(true);
     })();
-  }, [doctorMode]);
+  }, [doctorMode, lockedAgendaId]);
 
   useEffect(() => {
     if (draft?.connector === "google") {
@@ -470,6 +487,12 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
     });
     setSaved(true);
     void refreshPreview(selectedId);
+    onAgendaUpdated?.({
+      id: data.agenda.id,
+      name: data.agenda.name,
+      color: data.agenda.color,
+      description: data.agenda.description,
+    });
   }
 
   async function handleDeleteSelected() {
@@ -521,7 +544,7 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
 
   return (
     <div className="max-w-2xl space-y-4">
-      {!doctorMode && (
+      {!doctorMode && !lockedAgendaId && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
