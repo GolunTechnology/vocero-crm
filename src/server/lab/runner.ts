@@ -4,6 +4,7 @@ import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { publish } from "@/server/events/bus";
 import { renderKb } from "@/server/ai/prompts";
+import { listAgendas } from "@/server/agenda/agendas";
 import { construirEventoOlvido } from "@/server/brains/contract";
 import { avisarOlvido } from "@/server/brains/deliver";
 import { encolarDespacho } from "@/server/dispatch/outbox";
@@ -125,7 +126,10 @@ async function runAllCases(
     .select()
     .from(schema.kbEntry)
     .where(eq(schema.kbEntry.organizationId, organizationId));
-  const kbText = renderKb(kbEntries);
+  const kbAgendas = kbEntries.some((e) => Boolean(e.agendaId))
+    ? await listAgendas(organizationId)
+    : undefined;
+  const kbText = renderKb(kbEntries, kbAgendas);
 
   const profileRows = await db
     .select()

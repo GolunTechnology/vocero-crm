@@ -1,5 +1,5 @@
 import type { schema } from "@/lib/db";
-import { renderKb } from "@/server/ai/prompts";
+import { renderKb, type KbAgendaMeta } from "@/server/ai/prompts";
 import { herramientasEfectivas, rolDe } from "@/lib/agent-roles";
 
 type AgentProfile = typeof schema.agentProfile.$inferSelect;
@@ -24,7 +24,12 @@ type KbEntry = typeof schema.kbEntry.$inferSelect;
  */
 export type BotLlm = { path: string; model: string } | null;
 
-export function serializeBotProfile(profile: AgentProfile, kb: KbEntry[], llm: BotLlm = null) {
+export function serializeBotProfile(
+  profile: AgentProfile,
+  kb: KbEntry[],
+  llm: BotLlm = null,
+  agendas?: KbAgendaMeta[]
+) {
   return {
     profile: {
       name: profile.name,
@@ -35,7 +40,7 @@ export function serializeBotProfile(profile: AgentProfile, kb: KbEntry[], llm: B
       role: rolDe(profile.role).clave,
       tools: herramientasEfectivas(profile.tools),
     },
-    kb: renderKb(kb),
+    kb: renderKb(kb, agendas),
     resources: [] as { label: string; url: string }[],
     llm,
   };

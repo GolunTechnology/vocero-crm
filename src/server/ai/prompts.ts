@@ -9,19 +9,74 @@ import type { schema } from "@/lib/db";
 
 type KbEntry = typeof schema.kbEntry.$inferSelect;
 
+export type KbAgendaMeta = {
+  id: string;
+  name: string;
+  description?: string | null;
+  specialty?: string | null;
+};
+
 /** Marcador del prompt del juez: el ai-mock lo usa para despachar veredictos. */
 export const JUDGE_MARKER = "[JUEZ]";
 
-export function renderKb(entries: KbEntry[]): string {
+function formatEntry(e: KbEntry): string {
+  return e.kind === "qa" ? `P: ${e.question}\nR: ${e.answer}` : (e.content ?? "");
+}
+
+function renderGroup(entries: KbEntry[]): string {
+  return entries.map(formatEntry).filter(Boolean).join("\n\n");
+}
+
+/** Renderiza el knowledge base completo, agrupando por especialista cuando hay entradas asignadas a agendas. */
+export function renderKb(entries: KbEntry[], agendas?: KbAgendaMeta[]): string {
   if (entries.length === 0) return "(knowledge base vacío)";
-  return entries
-    .map((e) =>
-      e.kind === "qa"
-        ? `P: ${e.question}\nR: ${e.answer}`
-        : (e.content ?? "")
-    )
-    .filter(Boolean)
-    .join("\n\n");
+
+  const hasDoctorEntries = entries.some((e) => Boolean(e.agendaId));
+  if (!hasDoctorEntries) {
+    return renderGroup(entries) || "(knowledge base vacío)";
+  }
+
+  const general: KbEntry[] = [];
+  const byAgenda = new Map<string, KbEntry[]>();
+  for (const entry of entries) {
+    if (!entry.agendaId) {
+      general.push(entry);
+      continue;
+    }
+    const list = byAgenda.get(entry.agendaId);
+    if (list) list.push(entry);
+    else byAgenda.set(entry.agendaId, [entry]);
+  }
+
+  const sections: string[] = [];
+  const generalText = renderGroup(general);
+  if (generalText) {
+    sections.push(`## Información general de la clínica\n${generalText}`);
+  }
+
+  const agendaById = new Map((agendas ?? []).map((a) => [a.id, a]));
+  const orderedIds = new Set<string>();
+  for (const a of agendas ?? []) {
+    if (byAgenda.has(a.id)) orderedIds.add(a.id);
+  }
+  for (const id of byAgenda.keys()) {
+    orderedIds.add(id);
+  }
+
+  for (const agendaId of orderedIds) {
+    const groupText = renderGroup(byAgenda.get(agendaId) ?? []);
+    if (!groupText) continue;
+    const ag = agendaById.get(agendaId);
+    const detail = ag?.description?.trim() || ag?.specialty?.trim();
+    const header = ag?.name
+      ? detail
+        ? `## ${ag.name} (${detail})`
+        : `## ${ag.name}`
+      : "## Especialista";
+    sections.push(`${header}\n${groupText}`);
+  }
+
+  return sections.length > 0 ? sections.join("\n\n") : "(knowledge base vacío)";
 }
 
 /** Prompt del juez del Laboratorio: UNA llamada por conversación (FR-032). */

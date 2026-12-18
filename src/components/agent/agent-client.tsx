@@ -34,14 +34,31 @@ type Profile = {
 
 type KbEntry = {
   id: string;
+  agendaId: string | null;
   kind: "qa" | "block";
   question: string | null;
   answer: string | null;
   content: string | null;
 };
 
-export function AgentClient() {
+export type AgentAgendaChip = {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+};
+
+export function AgentClient({
+  doctorMode = false,
+  doctorAgenda = null,
+  agendas = [],
+}: {
+  doctorMode?: boolean;
+  doctorAgenda?: AgentAgendaChip | null;
+  agendas?: AgentAgendaChip[];
+} = {}) {
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
   const [aiConfigured, setAiConfigured] = useState(true);
   const [aiMensaje, setAiMensaje] = useState<string | null>(null);
   const [entries, setEntries] = useState<KbEntry[]>([]);
@@ -56,45 +73,111 @@ export function AgentClient() {
   const [brain, setBrain] = useState<BrainStatusDto | null>(null);
 
   const loadBrain = useCallback(async () => {
+    if (doctorMode) return;
     const b = await fetch("/api/agent/brain-status")
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     setBrain(b);
-  }, []);
+  }, [doctorMode]);
 
   const refetch = useCallback(async () => {
-    const [p, kb, size] = await Promise.all([
-      fetch("/api/agent/profile").then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/kb").then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/kb/size").then((r) => (r.ok ? r.json() : null)),
-      loadBrain(),
-    ]).catch(() => [null, null, null]);
-    if (p) {
-      setProfile(p.profile);
-      setAiConfigured(p.aiConfigured);
-      setAiMensaje(p.aiMensaje ?? null);
-      setAgendaEnabled(p.agendaEnabled === true);
+    try {
+      if (doctorMode) {
+        const [kb, size] = await Promise.all([
+          fetch("/api/kb").then((r) => (r.ok ? r.json() : null)),
+          fetch("/api/kb/size").then((r) => (r.ok ? r.json() : null)),
+        ]).catch(() => [null, null]);
+        if (kb) setEntries(kb.entries);
+        if (size) setKbSize(size);
+        return;
+      }
+
+      const [p, kb, size] = await Promise.all([
+        fetch("/api/agent/profile").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/kb").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/kb/size").then((r) => (r.ok ? r.json() : null)),
+        loadBrain(),
+      ]).catch(() => [null, null, null]);
+      if (p) {
+        setProfile(p.profile);
+        setAiConfigured(p.aiConfigured);
+        setAiMensaje(p.aiMensaje ?? null);
+        setAgendaEnabled(p.agendaEnabled === true);
+      }
+      if (kb) setEntries(kb.entries);
+      if (size) setKbSize(size);
+    } finally {
+      setLoading(false);
     }
-    if (kb) setEntries(kb.entries);
-    if (size) setKbSize(size);
-  }, [loadBrain]);
+  }, [doctorMode, loadBrain]);
 
   useEffect(() => {
     void refetch();
   }, [refetch]);
 
   useEffect(() => {
+    if (doctorMode) return;
     const id = setInterval(() => void loadBrain(), 30_000);
     return () => clearInterval(id);
-  }, [loadBrain]);
+  }, [doctorMode, loadBrain]);
 
-  if (!profile) {
+  if ((doctorMode && loading) || (!doctorMode && !profile)) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Cargando…
       </div>
     );
   }
+
+  if (doctorMode) {
+    return (
+      <div className="h-full overflow-y-auto">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex items-center gap-2.5">
+            {doctorAgenda && (
+              <span
+                className="h-3 w-3 shrink-0 rounded-full"
+                style={{ backgroundColor: doctorAgenda.color }}
+                aria-hidden="true"
+              />
+            )}
+            <div>
+              <h2 className="text-[17px] font-bold tracking-tight">Mi conocimiento</h2>
+              {doctorAgenda && (
+                <p className="text-xs text-muted-foreground">
+                  {doctorAgenda.name}
+                  {doctorAgenda.description ? ` · ${doctorAgenda.description}` : ""}
+                </p>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-3xl p-4 sm:p-6">
+          {!doctorAgenda ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Calendario sin asignar</CardTitle>
+                <CardDescription>
+                  Tu usuario aún no tiene un calendario asignado. Pídele a administración que lo
+                  vincule en Ajustes → Equipo para poder cargar tu conocimiento.
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          ) : (
+            <KbSection
+              entries={entries}
+              kbSize={kbSize}
+              doctorAgenda={doctorAgenda}
+              onChanged={() => void refetch()}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) return null;
 
   async function cargarPreset() {
     const ok = window.confirm(
@@ -219,7 +302,12 @@ export function AgentClient() {
           onPreset={() => void cargarPreset()}
         />
         <ProfileSection profile={profile} onSave={saveProfile} />
-        <KbSection entries={entries} kbSize={kbSize} onChanged={() => void refetch()} />
+        <KbSection
+          entries={entries}
+          kbSize={kbSize}
+          agendas={agendas}
+          onChanged={() => void refetch()}
+        />
       </div>
     </div>
   );
@@ -415,22 +503,58 @@ function ProfileSection({
 function KbSection({
   entries,
   kbSize,
+  doctorAgenda = null,
+  agendas = [],
   onChanged,
 }: {
   entries: KbEntry[];
   kbSize: { chars: number; warnAt: number; warning: boolean } | null;
+  doctorAgenda?: AgentAgendaChip | null;
+  agendas?: AgentAgendaChip[];
   onChanged: () => void;
 }) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [block, setBlock] = useState("");
+  const [filter, setFilter] = useState<string>("all");
+  const [createTarget, setCreateTarget] = useState<string>("");
+
+  const hasMultiAgenda = !doctorAgenda && agendas.length > 0;
+  const agendaById = new Map(agendas.map((a) => [a.id, a]));
+
+  const visibleEntries = !hasMultiAgenda || filter === "all"
+    ? entries
+    : filter === "general"
+      ? entries.filter((e) => !e.agendaId)
+      : entries.filter((e) => e.agendaId === filter);
+
+  const effectiveTargetAgendaId: string | null = doctorAgenda
+    ? doctorAgenda.id
+    : !hasMultiAgenda
+      ? null
+      : filter === "general"
+        ? null
+        : filter !== "all"
+          ? filter
+          : createTarget || null;
+
+  const targetLabel = doctorAgenda
+    ? doctorAgenda.name
+    : effectiveTargetAgendaId
+      ? agendaById.get(effectiveTargetAgendaId)?.name ?? "Especialista"
+      : "Clínica general";
 
   async function addQa() {
     if (!question.trim() || !answer.trim()) return;
     await fetch("/api/kb", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: "qa", question, answer }),
+      body: JSON.stringify({
+        kind: "qa",
+        question,
+        answer,
+        ...(hasMultiAgenda ? { agendaId: effectiveTargetAgendaId } : {}),
+      }),
     }).catch(() => null);
     setQuestion("");
     setAnswer("");
@@ -442,7 +566,11 @@ function KbSection({
     await fetch("/api/kb", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: "block", content: block }),
+      body: JSON.stringify({
+        kind: "block",
+        content: block,
+        ...(hasMultiAgenda ? { agendaId: effectiveTargetAgendaId } : {}),
+      }),
     }).catch(() => null);
     setBlock("");
     onChanged();
@@ -456,12 +584,15 @@ function KbSection({
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <CardTitle>Knowledge base</CardTitle>
+            <CardTitle>
+              {doctorAgenda ? "Información de tu especialidad" : "Knowledge base"}
+            </CardTitle>
             <CardDescription>
-              La única fuente de verdad del agente: lo que no está aquí, no lo
-              afirma.
+              {doctorAgenda
+                ? "Agrega preguntas frecuentes, precios, preparaciones o indicaciones propias de tu especialidad. El agente de IA las usará cuando los pacientes pregunten por ti."
+                : "La única fuente de verdad del agente: lo que no está aquí, no lo afirma."}
             </CardDescription>
           </div>
           {kbSize && (
@@ -476,8 +607,82 @@ function KbSection({
             inyecta completo en cada turno). Considera depurar entradas.
           </p>
         )}
+        {hasMultiAgenda && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                filter === "all"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-background text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              Todos
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter("general")}
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                filter === "general"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-background text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              Clínica general
+            </button>
+            {agendas.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setFilter(a.id)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  filter === a.id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: a.color }}
+                  aria-hidden="true"
+                />
+                {a.name}
+              </button>
+            ))}
+          </div>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
+        {hasMultiAgenda && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+            {filter === "all" ? (
+              <>
+                <label htmlFor="kb-target-agenda" className="font-medium text-muted-foreground">
+                  Guardar nuevas entradas en:
+                </label>
+                <select
+                  id="kb-target-agenda"
+                  value={createTarget}
+                  onChange={(e) => setCreateTarget(e.target.value)}
+                  className="h-8 rounded-md border bg-background px-2 text-xs"
+                >
+                  <option value="">Clínica general</option>
+                  {agendas.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <span className="text-muted-foreground">
+                Se guardará en: <strong className="text-foreground">{targetLabel}</strong>
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="space-y-2 rounded-md border p-3">
           <p className="text-sm font-medium">Nueva pregunta / respuesta</p>
           <Input
@@ -514,31 +719,54 @@ function KbSection({
         </div>
 
         <ul className="space-y-2">
-          {entries.map((e) => (
-            <li key={e.id} className="flex items-start gap-2 rounded-md border p-3">
-              <div className="min-w-0 flex-1 text-sm">
-                {e.kind === "qa" ? (
-                  <>
-                    <p className="font-medium">{e.question}</p>
-                    <p className="mt-0.5 text-muted-foreground">{e.answer}</p>
-                  </>
-                ) : (
-                  <p className="whitespace-pre-wrap text-muted-foreground">{e.content}</p>
-                )}
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Eliminar entrada"
-                onClick={() => void remove(e.id)}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </li>
-          ))}
-          {entries.length === 0 && (
+          {visibleEntries.map((e) => {
+            const ownerAgenda = e.agendaId ? agendaById.get(e.agendaId) : null;
+            return (
+              <li key={e.id} className="flex items-start gap-2 rounded-md border p-3">
+                <div className="min-w-0 flex-1 text-sm">
+                  {hasMultiAgenda && (
+                    <div className="mb-1.5">
+                      {ownerAgenda ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium text-foreground">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: ownerAgenda.color }}
+                            aria-hidden="true"
+                          />
+                          {ownerAgenda.name}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          Clínica general
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {e.kind === "qa" ? (
+                    <>
+                      <p className="font-medium">{e.question}</p>
+                      <p className="mt-0.5 text-muted-foreground">{e.answer}</p>
+                    </>
+                  ) : (
+                    <p className="whitespace-pre-wrap text-muted-foreground">{e.content}</p>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Eliminar entrada"
+                  onClick={() => void remove(e.id)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </li>
+            );
+          })}
+          {visibleEntries.length === 0 && (
             <p className="py-2 text-center text-xs text-muted-foreground">
-              Sin entradas todavía: agrega lo que el agente debe saber.
+              {hasMultiAgenda && filter !== "all"
+                ? "Sin entradas en esta sección todavía."
+                : "Sin entradas todavía: agrega lo que el agente debe saber."}
             </p>
           )}
         </ul>

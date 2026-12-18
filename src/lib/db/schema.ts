@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   check,
   index,
@@ -781,6 +782,9 @@ export const kbEntry = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references((): AnyPgColumn => agenda.id, {
+      onDelete: "set null",
+    }),
     kind: text("kind", { enum: ["qa", "block"] }).notNull(),
     question: text("question"),
     answer: text("answer"),
@@ -788,7 +792,10 @@ export const kbEntry = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("kb_org_idx").on(t.organizationId)]
+  (t) => [
+    index("kb_org_idx").on(t.organizationId),
+    index("kb_org_agenda_idx").on(t.organizationId, t.agendaId),
+  ]
 );
 
 export const template = pgTable(

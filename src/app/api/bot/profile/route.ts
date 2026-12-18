@@ -3,6 +3,7 @@ import { getDb, schema } from "@/lib/db";
 import { apiError } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { serializeBotProfile, type BotLlm } from "@/server/bot/profile";
+import { listAgendas } from "@/server/agenda/agendas";
 import { resolveAiProvider } from "@/lib/ai/provider";
 
 export const dynamic = "force-dynamic";
@@ -40,9 +41,13 @@ export async function GET(req: Request) {
     .where(eq(schema.kbEntry.organizationId, organizationId))
     .orderBy(asc(schema.kbEntry.createdAt));
 
+  const agendas = kb.some((e) => Boolean(e.agendaId))
+    ? await listAgendas(organizationId)
+    : undefined;
+
   // 036 — Con qué piensa el cerebro que no trae llave: el proxy del CRM.
   const ia = await resolveAiProvider(organizationId);
   const llm: BotLlm = ia.ok && ia.provider.model ? { path: "/api/bot/llm", model: ia.provider.model } : null;
 
-  return Response.json(serializeBotProfile(profile, kb, llm));
+  return Response.json(serializeBotProfile(profile, kb, llm, agendas));
 }

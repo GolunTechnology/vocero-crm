@@ -54,6 +54,7 @@ function qa(question: string, answer: string): KbEntry {
   return {
     id: `kb_${question}`,
     organizationId: "org_1",
+    agendaId: null,
     kind: "qa",
     question,
     answer,

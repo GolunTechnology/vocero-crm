@@ -14,9 +14,12 @@ import { agendaEnabled } from "@/server/agenda/flag";
 import { leerConfigDespacho, urlSaludCerebro } from "@/server/brains/config";
 import { getBrainHealth } from "@/server/bot/status";
 import { HORAS_REACTIVACION_MAX } from "@/server/inbox/reactivacion";
+import { forbidDoctor } from "@/server/auth/doctor";
 
 
 export const GET = conSesion(async (session) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const db = getDb();
   const rows = await db
     .select()
@@ -75,6 +78,8 @@ const putSchema = z.object({
 });
 
 export const PUT = conSesion(async (session, req: Request) => {
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const body = await parseBody(req, putSchema);
   if (!body.ok) return body.response;
 
