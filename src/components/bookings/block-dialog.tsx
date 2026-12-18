@@ -27,6 +27,7 @@ export function BlockDialog({
   timezone,
   agendas,
   defaultAgendaId,
+  lockedAgenda = null,
   onCancel,
   onCreated,
 }: {
@@ -35,13 +36,16 @@ export function BlockDialog({
   timezone: string;
   agendas?: { id: string; name: string; color: string }[];
   defaultAgendaId?: string | null;
+  lockedAgenda?: { id: string; name: string; color: string } | null;
   onCancel: () => void;
   onCreated: (day: string) => void;
 }) {
   const [day, setDay] = useState(initialDay);
   const [time, setTime] = useState(initialTime);
   const [minutes, setMinutes] = useState(60);
-  const [agendaId, setAgendaId] = useState(defaultAgendaId ?? "");
+  const [agendaId, setAgendaId] = useState(
+    lockedAgenda?.id ?? defaultAgendaId ?? ""
+  );
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,23 +145,35 @@ export function BlockDialog({
           </select>
         </div>
 
-        {agendas && agendas.length > 0 && (
-          <div className="space-y-1.5">
-            <Label htmlFor="bloqueo-agenda">Calendario</Label>
-            <select
-              id="bloqueo-agenda"
-              value={agendaId}
-              onChange={(e) => setAgendaId(e.target.value)}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:border-brand focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-soft"
-            >
-              <option value="">Toda la clínica (bloqueo general)</option>
-              {agendas.map((ag) => (
-                <option key={ag.id} value={ag.id}>
-                  {ag.name}
-                </option>
-              ))}
-            </select>
+        {lockedAgenda ? (
+          <div className="flex items-center gap-2 rounded-sm border border-border bg-subtle px-3 py-2 text-xs font-medium text-foreground">
+            <span
+              aria-hidden
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: lockedAgenda.color }}
+            />
+            <span>Calendario: {lockedAgenda.name}</span>
           </div>
+        ) : (
+          agendas &&
+          agendas.length > 0 && (
+            <div className="space-y-1.5">
+              <Label htmlFor="bloqueo-agenda">Calendario</Label>
+              <select
+                id="bloqueo-agenda"
+                value={agendaId}
+                onChange={(e) => setAgendaId(e.target.value)}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:border-brand focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-soft"
+              >
+                <option value="">Toda la clínica (bloqueo general)</option>
+                {agendas.map((ag) => (
+                  <option key={ag.id} value={ag.id}>
+                    {ag.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )
         )}
 
         <div className="space-y-1.5">

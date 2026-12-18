@@ -1,4 +1,6 @@
 import { apiError } from "@/lib/api";
+import { isDoctor } from "@/lib/auth/roles";
+import { resolveDoctorAgenda } from "@/server/auth/doctor";
 import { conSesion } from "@/server/http/compartido";
 import { dayIsoInTz, timeInTz, dayLabelInTz } from "@/lib/time/slots";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
@@ -24,26 +26,37 @@ export const GET = conSesion(async (session, req: Request) => {
   const url = new URL(req.url);
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
-  const agendaId = url.searchParams.get("agendaId");
 
   let settings;
+  let effectiveAgendaId: string | undefined;
   let googleCalendarId: string | null = null;
-  if (agendaId) {
-    const agenda = await getAgendaById(session.organizationId, agendaId);
-    if (!agenda) {
-      return apiError(404, "not_found", "Calendario no encontrado");
-    }
-    settings = agendaToSettings(agenda);
-    googleCalendarId = agenda.googleCalendarId;
+
+  if (isDoctor(session.role)) {
+    const own = await resolveDoctorAgenda(session.organizationId, session.userId);
+    if (!own) return Response.json({ slots: [] });
+    settings = agendaToSettings(own);
+    effectiveAgendaId = own.id;
+    googleCalendarId = own.googleCalendarId;
   } else {
-    settings = await getSettings(session.organizationId);
+    const agendaId = url.searchParams.get("agendaId");
+    if (agendaId) {
+      const agenda = await getAgendaById(session.organizationId, agendaId);
+      if (!agenda) {
+        return apiError(404, "not_found", "Calendario no encontrado");
+      }
+      settings = agendaToSettings(agenda);
+      effectiveAgendaId = agendaId;
+      googleCalendarId = agenda.googleCalendarId;
+    } else {
+      settings = await getSettings(session.organizationId);
+    }
   }
   const now = new Date();
   const slots = await computeAvailability(session.organizationId, {
     fromISO: from && ISO_DATE.test(from) ? from : undefined,
     toISO: to && ISO_DATE.test(to) ? to : undefined,
     settings,
-    agendaId: agendaId ?? undefined,
+    agendaId: effectiveAgendaId,
     googleCalendarId,
     now,
   });

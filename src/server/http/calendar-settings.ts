@@ -2,6 +2,7 @@ import { conSesion } from "@/server/http/compartido";
 import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
 import { CONNECTOR_ORDER } from "@/lib/agenda-connectors";
+import { forbidDoctor } from "@/server/auth/doctor";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import {
   CalendarSettingsError,
@@ -56,6 +57,8 @@ const putSchema = z.object({
  */
 export const PUT = conSesion(async (session, req: Request) => {
   if (!agendaEnabled()) return agendaDisabledResponse();
+  const denied = forbidDoctor(session);
+  if (denied) return denied;
   const body = await parseBody(req, putSchema);
   if (!body.ok) return body.response;
 

@@ -91,7 +91,50 @@ function toSettings(item: AgendaItem): Settings {
   };
 }
 
-export function AgendaClient() {
+function ColorPicker({
+  value,
+  onChange,
+  label = "Elegir color libre",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  label?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {AGENDA_COLORS.map((c) => (
+        <button
+          key={c}
+          type="button"
+          onClick={() => onChange(c)}
+          aria-label={`Color ${c}`}
+          className={cn(
+            "h-5 w-5 rounded-full border-2 transition-transform",
+            value.toLowerCase() === c.toLowerCase()
+              ? "scale-110 border-foreground"
+              : "border-transparent"
+          )}
+          style={{ backgroundColor: c }}
+        />
+      ))}
+      <label
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 py-0.5 text-[11px] text-text-2 hover:bg-accent"
+        title={label}
+      >
+        <input
+          type="color"
+          aria-label={label}
+          value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : AGENDA_COLORS[0]}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+        />
+        <span className="font-mono uppercase">{value}</span>
+      </label>
+    </div>
+  );
+}
+
+export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
   const [globalSettings, setGlobalSettings] = useState<Settings | null>(null);
   const [agendas, setAgendas] = useState<AgendaItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -199,10 +242,12 @@ export function AgendaClient() {
     });
   }
 
+  const [loadedInit, setLoadedInit] = useState(false);
+
   useEffect(() => {
     void (async () => {
       const [cfg, ags] = await Promise.all([
-        fetch("/api/calendar/settings").catch(() => null),
+        doctorMode ? Promise.resolve(null) : fetch("/api/calendar/settings").catch(() => null),
         fetch("/api/calendar/agendas").catch(() => null),
       ]);
       let loadedGlobal: Settings | null = null;
@@ -229,13 +274,14 @@ export function AgendaClient() {
           googleCalendarId: first.googleCalendarId ?? "",
         });
         void refreshPreview(first.id);
-      } else {
+      } else if (!doctorMode) {
         setSelectedId(null);
         setDraft(loadedGlobal);
         void refreshPreview(null);
       }
+      setLoadedInit(true);
     })();
-  }, []);
+  }, [doctorMode]);
 
   useEffect(() => {
     if (draft?.connector === "google") {
@@ -447,7 +493,22 @@ export function AgendaClient() {
     selectTarget(nextId, remaining);
   }
 
-  if (!draft) return <p className="text-sm text-text-3">Cargando…</p>;
+  if (!loadedInit) return <p className="text-sm text-text-3">Cargando…</p>;
+  if (!draft) {
+    return (
+      <div className="max-w-2xl">
+        <Card>
+          <CardHeader>
+            <CardTitle>Mi agenda</CardTitle>
+            <CardDescription>
+              Tu cuenta aún no tiene un calendario vinculado. Pide al propietario
+              o secretaria asignarlo desde Ajustes → Equipo.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    );
+  }
 
   const selectedAgenda = selectedId
     ? agendas.find((a) => a.id === selectedId) ?? null
@@ -455,6 +516,7 @@ export function AgendaClient() {
 
   return (
     <div className="max-w-2xl space-y-4">
+      {!doctorMode && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -560,23 +622,13 @@ export function AgendaClient() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-text-2">Color:</span>
-                  {AGENDA_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setNewColor(c)}
-                      aria-label={`Color ${c}`}
-                      className={cn(
-                        "h-5 w-5 rounded-full border-2 transition-transform",
-                        newColor === c
-                          ? "scale-110 border-foreground"
-                          : "border-transparent"
-                      )}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
+                  <ColorPicker
+                    value={newColor}
+                    onChange={setNewColor}
+                    label="Elegir color libre para el calendario nuevo"
+                  />
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
@@ -604,22 +656,27 @@ export function AgendaClient() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {selectedAgenda && (
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between gap-2">
-              <CardTitle>Datos del calendario</CardTitle>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={deleting}
-                onClick={handleDeleteSelected}
-                className="text-destructive hover:text-destructive"
-              >
-                {deleting ? "Eliminando…" : "Eliminar calendario"}
-              </Button>
+              <CardTitle>
+                {doctorMode ? `Mi calendario (${selectedAgenda.name})` : "Datos del calendario"}
+              </CardTitle>
+              {!doctorMode && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={handleDeleteSelected}
+                  className="text-destructive hover:text-destructive"
+                >
+                  {deleting ? "Eliminando…" : "Eliminar calendario"}
+                </Button>
+              )}
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -636,42 +693,32 @@ export function AgendaClient() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Estado y color</Label>
-                <div className="flex h-9 items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {AGENDA_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => {
-                          setAgendaMeta((m) => ({ ...m, color: c }));
+                <Label>{doctorMode ? "Color identificador" : "Estado y color"}</Label>
+                <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
+                  <ColorPicker
+                    value={agendaMeta.color}
+                    onChange={(c) => {
+                      setAgendaMeta((m) => ({ ...m, color: c }));
+                      setSaved(false);
+                    }}
+                    label="Elegir color libre del calendario"
+                  />
+                  {!doctorMode && (
+                    <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={agendaMeta.active}
+                        onChange={(e) => {
+                          setAgendaMeta((m) => ({
+                            ...m,
+                            active: e.target.checked,
+                          }));
                           setSaved(false);
                         }}
-                        aria-label={`Color ${c}`}
-                        className={cn(
-                          "h-5 w-5 rounded-full border-2 transition-transform",
-                          agendaMeta.color === c
-                            ? "scale-110 border-foreground"
-                            : "border-transparent"
-                        )}
-                        style={{ backgroundColor: c }}
                       />
-                    ))}
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
-                    <input
-                      type="checkbox"
-                      checked={agendaMeta.active}
-                      onChange={(e) => {
-                        setAgendaMeta((m) => ({
-                          ...m,
-                          active: e.target.checked,
-                        }));
-                        setSaved(false);
-                      }}
-                    />
-                    Activo
-                  </label>
+                      Activo
+                    </label>
+                  )}
                 </div>
               </div>
               <div className="space-y-1.5 sm:col-span-2">
@@ -1031,7 +1078,7 @@ export function AgendaClient() {
         {error && <span className="text-sm text-destructive">{error}</span>}
       </div>
 
-      {draft.connector !== "enlace-fijo" && (
+      {!doctorMode && draft.connector !== "enlace-fijo" && (
         <ConnectorCredentials
           connector={draft.connector}
           onChanged={

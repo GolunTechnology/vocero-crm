@@ -1,10 +1,13 @@
 import { notFound, redirect } from "next/navigation";
 import { BookingsClient } from "@/components/bookings/bookings-client";
+import { isDoctor } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { clampListTo, isCalendarView, isIsoDate } from "@/lib/time/calendar";
 import { todayInTz } from "@/lib/time/slots";
+import { agendaToSettings } from "@/server/agenda/agendas";
 import { agendaEnabled } from "@/server/agenda/flag";
 import { getSettings } from "@/server/agenda/settings";
+import { resolveDoctorAgenda } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +31,13 @@ export default async function BookingsPage({
   const session = await getSessionOrNull();
   if (!session) redirect("/login");
 
-  const settings = await getSettings(session.organizationId);
+  const doctor = isDoctor(session.role);
+  const ownAgenda = doctor
+    ? await resolveDoctorAgenda(session.organizationId, session.userId)
+    : null;
+  const settings = ownAgenda
+    ? agendaToSettings(ownAgenda)
+    : await getSettings(session.organizationId);
   const params = await searchParams;
   const view = isCalendarView(params.vista) ? params.vista : null;
   const listFrom = isIsoDate(params.desde) ? params.desde : null;
@@ -50,6 +59,12 @@ export default async function BookingsPage({
       }
       timezone={settings.timezone}
       weeklyHours={settings.weeklyHours}
+      doctorMode={doctor}
+      doctorAgenda={
+        ownAgenda
+          ? { id: ownAgenda.id, name: ownAgenda.name, color: ownAgenda.color }
+          : null
+      }
     />
   );
 }

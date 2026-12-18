@@ -54,6 +54,7 @@ const TESTS_KEY = "vocero:citas:pruebas";
 const SSE_COALESCE_MS = 250;
 
 type AgendaOption = { id: string; name: string; color: string; active: boolean };
+type DoctorAgendaMeta = { id: string; name: string; color: string };
 type Loaded = { key: string; bookings: Booking[]; truncated: boolean };
 
 function readPref(key: string): string | null {
@@ -80,12 +81,16 @@ export function BookingsClient({
   initialListTo,
   timezone: initialTimezone,
   weeklyHours: initialWeeklyHours,
+  doctorMode = false,
+  doctorAgenda = null,
 }: {
   initialView: CalendarView | null;
   initialDate: string;
   initialListTo: string | null;
   timezone: string;
   weeklyHours: WeeklyHours;
+  doctorMode?: boolean;
+  doctorAgenda?: DoctorAgendaMeta | null;
 }) {
   // La vista se resuelve al montar (URL › última usada › tamaño de pantalla):
   // el servidor no sabe si esto es un celular.
@@ -123,16 +128,18 @@ export function BookingsClient({
     // La línea de "ahora" y el resaltado de hoy se mueven solos.
     setNow(Date.now());
     const t = window.setInterval(() => setNow(Date.now()), 60_000);
-    void (async () => {
-      const res = await fetch("/api/calendar/agendas").catch(() => null);
-      if (!res?.ok) return;
-      const data = (await res.json().catch(() => null)) as {
-        agendas?: AgendaOption[];
-      } | null;
-      if (data?.agendas) setAgendas(data.agendas);
-    })();
+    if (!doctorMode) {
+      void (async () => {
+        const res = await fetch("/api/calendar/agendas").catch(() => null);
+        if (!res?.ok) return;
+        const data = (await res.json().catch(() => null)) as {
+          agendas?: AgendaOption[];
+        } | null;
+        if (data?.agendas) setAgendas(data.agendas);
+      })();
+    }
     return () => window.clearInterval(t);
-  }, [initialView]);
+  }, [initialView, doctorMode]);
 
   const range = useMemo(
     () => (view ? visibleRange(view, anchor, listTo) : null),
@@ -289,6 +296,7 @@ export function BookingsClient({
 
   /** Bloquear: en el hueco tocado o, desde la barra, en la próxima media hora. */
   function openBlock(day?: string, time?: string) {
+    if (doctorMode && !doctorAgenda) return;
     setSelectedId(null);
     if (day && time) {
       setBlockDraft({ day, time });
@@ -352,41 +360,61 @@ export function BookingsClient({
           de taparlo: la semana entera sigue a la vista con la cita marcada. */}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
-          {agendas.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 sm:px-6">
-              <button
-                type="button"
-                onClick={() => setSelectedAgendaId(null)}
-                className={cn(
-                  "rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
-                  selectedAgendaId === null
-                    ? "border-brand bg-brand-tint text-brand-text"
-                    : "border-border text-text-2 hover:bg-accent"
-                )}
-              >
-                Todos
-              </button>
-              {agendas.map((ag) => (
+          {doctorMode ? (
+            <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 sm:px-6">
+              {doctorAgenda ? (
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <span
+                    aria-hidden
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: doctorAgenda.color }}
+                  />
+                  Mis citas · {doctorAgenda.name}
+                </span>
+              ) : (
+                <span className="text-xs text-warning-text">
+                  Tu cuenta todavía no tiene un calendario vinculado. Pide a la
+                  clínica asignarlo en Ajustes → Equipo.
+                </span>
+              )}
+            </div>
+          ) : (
+            agendas.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 sm:px-6">
                 <button
-                  key={ag.id}
                   type="button"
-                  onClick={() => setSelectedAgendaId(ag.id)}
+                  onClick={() => setSelectedAgendaId(null)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
-                    selectedAgendaId === ag.id
+                    "rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
+                    selectedAgendaId === null
                       ? "border-brand bg-brand-tint text-brand-text"
                       : "border-border text-text-2 hover:bg-accent"
                   )}
                 >
-                  <span
-                    aria-hidden
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: ag.color }}
-                  />
-                  <span>{ag.name}</span>
+                  Todos
                 </button>
-              ))}
-            </div>
+                {agendas.map((ag) => (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    onClick={() => setSelectedAgendaId(ag.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors",
+                      selectedAgendaId === ag.id
+                        ? "border-brand bg-brand-tint text-brand-text"
+                        : "border-border text-text-2 hover:bg-accent"
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: ag.color }}
+                    />
+                    <span>{ag.name}</span>
+                  </button>
+                ))}
+              </div>
+            )
           )}
 
           <StatusBar
@@ -486,8 +514,9 @@ export function BookingsClient({
           initialDay={blockDraft.day}
           initialTime={blockDraft.time}
           timezone={timezone}
-          agendas={agendas}
-          defaultAgendaId={selectedAgendaId}
+          agendas={doctorMode ? undefined : agendas}
+          defaultAgendaId={doctorMode ? (doctorAgenda?.id ?? null) : selectedAgendaId}
+          lockedAgenda={doctorMode ? doctorAgenda : null}
           onCancel={() => setBlockDraft(null)}
           onCreated={(day) => {
             setBlockDraft(null);

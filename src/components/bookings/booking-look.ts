@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { BookingListItem } from "@/server/agenda/queries";
 
 /** 215 — Cómo se ve y cómo se nombra una cita, igual en las cuatro vistas. */
@@ -45,6 +46,54 @@ export function bookingTone(b: Booking): { box: string; dot: string } {
     return { box: "border-warning-soft bg-warning-tint text-warning-text", dot: "bg-warning" };
   }
   return { box: "border-transparent bg-brand text-brand-fg", dot: "bg-brand" };
+}
+
+/**
+ * Tinte visual por doctor sobre la tarjeta de la rejilla:
+ * - Sin doctor o cancelada: conserva exactamente `bookingTone`.
+ * - Cita agendada con doctor: fondo suave teñido y borde izquierdo fuerte del color del doctor.
+ * - Otros estados / bloqueos con doctor: mantiene su tono de estado y añade borde izquierdo del doctor.
+ */
+export function bookingColorStyle(b: Booking): {
+  boxClass: string;
+  style: CSSProperties | undefined;
+} {
+  const tone = bookingTone(b);
+  const color = b.agenda?.color;
+  if (!color || b.status === "cancelada") {
+    return { boxClass: tone.box, style: undefined };
+  }
+  if (b.kind === "session" && b.status === "agendada") {
+    return {
+      boxClass: "text-foreground",
+      style: {
+        backgroundColor: `color-mix(in srgb, ${color} 15%, var(--card, #ffffff))`,
+        borderColor: `color-mix(in srgb, ${color} 38%, transparent)`,
+        borderLeftColor: color,
+        borderLeftWidth: 4,
+      },
+    };
+  }
+  return {
+    boxClass: tone.box,
+    style: {
+      borderLeftColor: color,
+      borderLeftWidth: 4,
+    },
+  };
+}
+
+/** Tinte suave para las pastillas de la vista Mes. */
+export function monthChipStyle(b: Booking): CSSProperties | undefined {
+  const color = b.agenda?.color;
+  if (!color || b.status === "cancelada") return undefined;
+  if (b.kind === "session" && b.status === "agendada") {
+    return {
+      backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`,
+      borderLeft: `3px solid ${color}`,
+    };
+  }
+  return { borderLeft: `3px solid ${color}` };
 }
 
 /**

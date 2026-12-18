@@ -72,6 +72,11 @@ export function AgendaList({
                 <button
                   type="button"
                   onClick={() => onSelect(b)}
+                  style={
+                    b.agenda && b.status !== "cancelada"
+                      ? { borderLeft: `4px solid ${b.agenda.color}` }
+                      : undefined
+                  }
                   className={cn(
                     "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-soft",
                     b.id === selectedId && "bg-row-hover"
@@ -80,7 +85,15 @@ export function AgendaList({
                   <span className="w-[6.5rem] shrink-0 font-mono text-[12px] text-text-2">
                     {hhmm(startMin)} – {hhmm(endMin)}
                   </span>
-                  <span aria-hidden className={cn("h-2.5 w-2.5 shrink-0 rounded-full", bookingTone(b).dot)} />
+                  <span
+                    aria-hidden
+                    className={cn("h-2.5 w-2.5 shrink-0 rounded-full", !b.agenda && bookingTone(b).dot)}
+                    style={
+                      b.agenda && b.status !== "cancelada"
+                        ? { backgroundColor: b.agenda.color }
+                        : undefined
+                    }
+                  />
                   <span className="min-w-0 flex-1">
                     <span
                       className={cn(

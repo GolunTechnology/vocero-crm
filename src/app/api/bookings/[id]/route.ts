@@ -1,5 +1,10 @@
+import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { parseBody, withAuth } from "@/lib/api";
+import { apiError, parseBody, withAuth } from "@/lib/api";
+import { isDoctor } from "@/lib/auth/roles";
+import { getDb, schema } from "@/lib/db";
+import { scoped } from "@/lib/db/tenant";
+import { resolveDoctorAgenda } from "@/server/auth/doctor";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import {
   cancelBooking,
@@ -30,6 +35,33 @@ const patchSchema = z.discriminatedUnion("action", [
 export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   if (!agendaEnabled()) return agendaDisabledResponse();
   const { id } = await ctx.params;
+
+  if (isDoctor(session.role)) {
+    const db = getDb();
+    const [own, rows] = await Promise.all([
+      resolveDoctorAgenda(session.organizationId, session.userId),
+      db
+        .select({ agendaId: schema.booking.agendaId })
+        .from(schema.booking)
+        .where(
+          scoped(
+            schema.booking.organizationId,
+            session.organizationId,
+            eq(schema.booking.id, id)
+          )
+        )
+        .limit(1),
+    ]);
+    if (!rows[0]) return apiError(404, "not_found", "Cita no encontrada");
+    if (!own || rows[0].agendaId !== own.id) {
+      return apiError(
+        403,
+        "forbidden",
+        "Solo puedes gestionar citas de tu propio calendario"
+      );
+    }
+  }
+
   const body = await parseBody(req, patchSchema);
   if (!body.ok) return body.response;
 

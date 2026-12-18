@@ -13,7 +13,7 @@ import {
 } from "@/lib/time/calendar";
 import type { WeeklyHours } from "@/server/agenda/settings";
 import { cn } from "@/lib/utils";
-import { bookingTitle, bookingTone, hasDeliveryIssue, type Booking } from "./booking-look";
+import { bookingColorStyle, bookingTitle, hasDeliveryIssue, type Booking } from "./booking-look";
 
 /**
  * 215 — La rejilla de horas de las vistas Día y Semana, como Google Calendar:
@@ -254,6 +254,7 @@ function EventBlock({
   // además comparte el ancho, el nombre manda y la hora queda en el panel.
   const compact = height < 36;
   const showTime = !compact || cols === 1;
+  const look = bookingColorStyle(b);
 
   return (
     <button
@@ -269,7 +270,7 @@ function EventBlock({
         // En una línea, la hora que no cabe junto al nombre salta a una
         // segunda línea que queda oculta: se ve entera o no se ve.
         compact ? "flex flex-wrap content-start items-center gap-x-1 text-[11px]" : "py-1 text-[11.5px]",
-        bookingTone(b).box,
+        look.boxClass,
         selected && "ring-2 ring-brand ring-offset-1 ring-offset-background"
       )}
       style={{
@@ -279,6 +280,7 @@ function EventBlock({
         width: `calc(${100 / cols}% - 4px)`,
         // La primera línea, centrada en el alto de la cita.
         paddingTop: compact ? Math.max(1, (height - 14) / 2) : undefined,
+        ...(look.style ?? {}),
       }}
     >
       <span className="flex min-w-0 max-w-full items-center gap-1 font-semibold">
