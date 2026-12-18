@@ -667,7 +667,10 @@ async function deliverMeeting(
       booking.organizationId,
       connectorId,
       settings,
-      { googleCalendarId: opts?.googleCalendarId }
+      {
+        agendaId: booking.agendaId,
+        googleCalendarId: opts?.googleCalendarId,
+      }
     );
 
     const topicBase = contactName ? `Cita — ${contactName}` : "Cita";
@@ -702,9 +705,9 @@ async function deliverMeeting(
       `[agenda] el conector ${connectorId} no pudo entregar la reunión: ${err}`
     );
     if (err instanceof ConnectorError && err.isAuthError) {
-      await markConnectorAuthError(booking.organizationId, connectorId).catch(
-        () => {}
-      );
+      await markConnectorAuthError(booking.organizationId, connectorId, {
+        agendaId: booking.agendaId,
+      }).catch(() => {});
     }
     // La cita ya existe y se queda: el enlace es lo único que falta. Se
     // conserva la referencia externa si ya la había, para que el reintento
@@ -755,15 +758,18 @@ async function withConnector(
       booking.organizationId,
       connectorId,
       settings,
-      opts
+      {
+        agendaId: booking.agendaId,
+        googleCalendarId: opts?.googleCalendarId,
+      }
     );
     await run(conn, booking.externalRef);
   } catch (err) {
     console.warn(`[agenda] efecto en ${connectorId} falló: ${err}`);
     if (err instanceof ConnectorError && err.isAuthError) {
-      await markConnectorAuthError(booking.organizationId, connectorId).catch(
-        () => {}
-      );
+      await markConnectorAuthError(booking.organizationId, connectorId, {
+        agendaId: booking.agendaId,
+      }).catch(() => {});
     }
   }
 }

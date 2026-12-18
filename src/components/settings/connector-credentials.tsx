@@ -55,6 +55,28 @@ const FIELDS: Record<ExternalConnector, Field[]> = {
       help: "Déjalo en «primary» para tu calendario principal.",
     },
   ],
+  microsoft: [
+    {
+      name: "tenantId",
+      label: "Tenant ID",
+      placeholder: "common",
+      help: "Usa «common» para cuentas personales Outlook/Hotmail o el Tenant ID de tu Microsoft 365.",
+    },
+    { name: "clientId", label: "Application (client) ID" },
+    { name: "clientSecret", label: "Client Secret", secret: true },
+    {
+      name: "refreshToken",
+      label: "Refresh token",
+      secret: true,
+      help: "Con los permisos «offline_access Calendars.ReadWrite».",
+    },
+    {
+      name: "calendarId",
+      label: "Calendario",
+      placeholder: "primary",
+      help: "Déjalo en «primary» para tu calendario principal de Outlook.",
+    },
+  ],
 };
 
 /** Lo que hay que saber ANTES de pegar nada. Son los tropiezos reales. */
@@ -71,8 +93,16 @@ const HELP: Record<ExternalConnector, { title: string; items: string[] }> = {
     title: "Crea un proyecto en Google Cloud con la API de Calendar activada",
     items: [
       "Necesitas Client ID, Client Secret y un refresh token con el permiso de eventos de calendario (calendar.events). Si también agregas el permiso calendar, podrás elegir el calendario de cada especialista desde una lista desplegable.",
-      "Para varios doctores: conecta la cuenta de Google de la clínica aquí abajo y pide a cada doctor compartir su calendario contigo con permiso «Hacer cambios en eventos».",
+      "Cada doctor puede conectar aquí su propia cuenta personal de Google o compartir su calendario con la cuenta general de la clínica.",
       "IMPORTANTE: publica tu app OAuth «en producción». Si la dejas en modo prueba, Google revoca el permiso a los 7 días y las citas dejarán de crear su enlace sin previo aviso.",
+    ],
+  },
+  microsoft: {
+    title: "Registra una app en Microsoft Entra ID (Azure) con permiso de calendario",
+    items: [
+      "En «Permisos de API» agrega Microsoft Graph → Delegated → Calendars.ReadWrite y offline_access.",
+      "Copia Application (client) ID, el Client Secret (Valor) y obtén el refresh token una sola vez para tu cuenta personal o corporativa.",
+      "Las cuentas corporativas de Microsoft 365 generan enlace de Teams automáticamente; en cuentas personales Outlook.com se agenda el evento en tu calendario.",
     ],
   },
 };
@@ -85,9 +115,15 @@ type Connection = {
 
 export function ConnectorCredentials({
   connector,
+  agendaId = null,
+  agendaName = null,
+  doctorMode = false,
   onChanged,
 }: {
   connector: ExternalConnector;
+  agendaId?: string | null;
+  agendaName?: string | null;
+  doctorMode?: boolean;
   onChanged?: () => void;
 }) {
   const meta = CONNECTOR_META[connector];
@@ -95,6 +131,7 @@ export function ConnectorCredentials({
   const help = HELP[connector];
 
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [inherited, setInherited] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{
@@ -102,18 +139,25 @@ export function ConnectorCredentials({
     text: string;
   } | null>(null);
 
+  const scopeQs = agendaId ? `?agendaId=${encodeURIComponent(agendaId)}` : "";
+
   useEffect(() => {
     setConnection(null);
+    setInherited(false);
     setValues({});
     setMessage(null);
     void (async () => {
-      const res = await fetch(`/api/settings/${connector}`).catch(() => null);
+      const res = await fetch(`/api/settings/${connector}${scopeQs}`).catch(() => null);
       if (!res?.ok) return;
-      const data = (await res.json()) as { connection: Connection | null };
+      const data = (await res.json()) as {
+        connection: Connection | null;
+        inherited?: boolean;
+      };
       setConnection(data.connection);
+      setInherited(Boolean(data.inherited));
       if (data.connection) setValues({ ...data.connection.fields });
     })();
-  }, [connector]);
+  }, [connector, scopeQs]);
 
   async function submit(mode: "test" | "save") {
     setBusy(true);
@@ -122,10 +166,11 @@ export function ConnectorCredentials({
       mode === "test"
         ? `/api/settings/${connector}/test`
         : `/api/settings/${connector}`;
+    const payload = agendaId ? { ...values, agendaId } : values;
     const res = await fetch(url, {
       method: mode === "test" ? "POST" : "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(values),
+      body: JSON.stringify(payload),
     }).catch(() => null);
     setBusy(false);
 
@@ -147,13 +192,14 @@ export function ConnectorCredentials({
     }
     const data = (await res.json()) as { connection: Connection };
     setConnection(data.connection);
+    setInherited(false);
     setMessage({ kind: "ok", text: `${meta.label} conectado` });
     onChanged?.();
   }
 
   async function disconnect() {
     setBusy(true);
-    await fetch(`/api/settings/${connector}`, { method: "DELETE" }).catch(
+    await fetch(`/api/settings/${connector}${scopeQs}`, { method: "DELETE" }).catch(
       () => null
     );
     setBusy(false);
@@ -163,13 +209,26 @@ export function ConnectorCredentials({
     onChanged?.();
   }
 
+  const cardTitle = doctorMode
+    ? `Tu cuenta de ${meta.label}`
+    : agendaName
+      ? `Conectar ${meta.label} — ${agendaName}`
+      : `Conectar ${meta.label}`;
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Conectar {meta.label}</CardTitle>
+        <CardTitle>{cardTitle}</CardTitle>
         <CardDescription>{help.title}.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {inherited && !connection && (
+          <p className="rounded-sm border border-border-strong bg-muted/50 px-3 py-2 text-xs text-text-2">
+            Actualmente estás usando la cuenta general de la clínica. Si prefieres usar tu cuenta
+            personal de {meta.label}, pega tus credenciales aquí abajo y pulsa «Conectar».
+          </p>
+        )}
+
         <ul className="list-disc space-y-1 pl-5 text-xs text-text-2">
           {help.items.map((item, i) => (
             <li key={i}>{item}</li>

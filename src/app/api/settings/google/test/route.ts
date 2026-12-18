@@ -3,10 +3,12 @@ import { apiError, parseBody, withAuth } from "@/lib/api";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import { googleConnector } from "@/server/agenda/connectors/google";
 import { getGoogleCredentials } from "@/server/agenda/connectors/google-credentials";
+import { resolveCredentialScope } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
 const schema = z.object({
+  agendaId: z.string().trim().min(1).nullable().optional(),
   clientId: z.string().trim().optional(),
   clientSecret: z.string().trim().optional(),
   refreshToken: z.string().trim().optional(),
@@ -19,7 +21,12 @@ export const POST = withAuth(async (session, req: Request) => {
   const body = await parseBody(req, schema);
   if (!body.ok) return body.response;
 
-  const stored = await getGoogleCredentials(session.organizationId);
+  const scope = await resolveCredentialScope(session, body.data.agendaId);
+  if (!scope.ok) return scope.response;
+
+  const stored = await getGoogleCredentials(session.organizationId, {
+    agendaId: scope.agendaId,
+  });
   const clientId = body.data.clientId || stored?.clientId;
   const clientSecret = body.data.clientSecret || stored?.clientSecret;
   const refreshToken = body.data.refreshToken || stored?.refreshToken;

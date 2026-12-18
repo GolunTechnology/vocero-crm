@@ -3,10 +3,12 @@ import { apiError, parseBody, withAuth } from "@/lib/api";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import { zoomConnector } from "@/server/agenda/connectors/zoom";
 import { getZoomCredentials } from "@/server/agenda/connectors/zoom-credentials";
+import { resolveCredentialScope } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
 const schema = z.object({
+  agendaId: z.string().trim().min(1).nullable().optional(),
   accountId: z.string().trim().optional(),
   clientId: z.string().trim().optional(),
   clientSecret: z.string().trim().optional(),
@@ -22,7 +24,12 @@ export const POST = withAuth(async (session, req: Request) => {
   const body = await parseBody(req, schema);
   if (!body.ok) return body.response;
 
-  const stored = await getZoomCredentials(session.organizationId);
+  const scope = await resolveCredentialScope(session, body.data.agendaId);
+  if (!scope.ok) return scope.response;
+
+  const stored = await getZoomCredentials(session.organizationId, {
+    agendaId: scope.agendaId,
+  });
   const accountId = body.data.accountId || stored?.accountId;
   const clientId = body.data.clientId || stored?.clientId;
   const clientSecret = body.data.clientSecret || stored?.clientSecret;

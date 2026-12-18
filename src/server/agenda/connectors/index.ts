@@ -18,6 +18,11 @@ import {
   getGoogleCredentials,
   markGoogleError,
 } from "@/server/agenda/connectors/google-credentials";
+import { microsoftConnector } from "@/server/agenda/connectors/microsoft";
+import {
+  getMicrosoftCredentials,
+  markMicrosoftError,
+} from "@/server/agenda/connectors/microsoft-credentials";
 
 /**
  * 015 — El catálogo de conectores y la ÚNICA puerta por la que el motor habla
@@ -70,14 +75,16 @@ export async function bindConnector(
   organizationId: string,
   connectorId: ConnectorId,
   settings: CalendarSettings,
-  opts?: { googleCalendarId?: string | null }
+  opts?: { agendaId?: string | null; googleCalendarId?: string | null }
 ): Promise<BoundConnector> {
   switch (connectorId) {
     case "enlace-fijo":
       return bind(enlaceFijoConnector, { meetingLink: settings.meetingLink });
 
     case "zoom": {
-      const creds = await getZoomCredentials(organizationId);
+      const creds = await getZoomCredentials(organizationId, {
+        agendaId: opts?.agendaId,
+      });
       if (!creds) {
         throw new ConnectorError(
           "zoom",
@@ -88,7 +95,9 @@ export async function bindConnector(
     }
 
     case "google": {
-      const creds = await getGoogleCredentials(organizationId);
+      const creds = await getGoogleCredentials(organizationId, {
+        agendaId: opts?.agendaId,
+      });
       if (!creds) {
         throw new ConnectorError(
           "google",
@@ -97,6 +106,19 @@ export async function bindConnector(
       }
       const calendarId = opts?.googleCalendarId?.trim() || creds.calendarId;
       return bind(googleConnector, { ...creds, calendarId });
+    }
+
+    case "microsoft": {
+      const creds = await getMicrosoftCredentials(organizationId, {
+        agendaId: opts?.agendaId,
+      });
+      if (!creds) {
+        throw new ConnectorError(
+          "microsoft",
+          "Microsoft 365 no está conectado: faltan las credenciales"
+        );
+      }
+      return bind(microsoftConnector, creds);
     }
   }
 }
@@ -112,16 +134,20 @@ export async function bindConnector(
  */
 export async function markConnectorAuthError(
   organizationId: string,
-  connectorId: ConnectorId
+  connectorId: ConnectorId,
+  opts?: { agendaId?: string | null }
 ): Promise<void> {
   switch (connectorId) {
     case "enlace-fijo":
       return;
     case "zoom":
-      await markZoomError(organizationId);
+      await markZoomError(organizationId, opts?.agendaId);
       return;
     case "google":
-      await markGoogleError(organizationId);
+      await markGoogleError(organizationId, opts?.agendaId);
+      return;
+    case "microsoft":
+      await markMicrosoftError(organizationId, opts?.agendaId);
       return;
   }
 }

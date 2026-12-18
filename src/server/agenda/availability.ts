@@ -19,6 +19,12 @@ import {
   getGoogleBusyIntervals,
   setCachedGoogleBusy,
 } from "@/server/agenda/connectors/google";
+import { getMicrosoftCredentials } from "@/server/agenda/connectors/microsoft-credentials";
+import {
+  getCachedMicrosoftBusy,
+  getMicrosoftBusyIntervals,
+  setCachedMicrosoftBusy,
+} from "@/server/agenda/connectors/microsoft";
 
 /**
  * 015 — Motor de disponibilidad:
@@ -158,10 +164,18 @@ export async function computeAvailability(
           fromUtc,
           toUtc,
           timezone: tz,
+          agendaId: opts?.agendaId,
           googleCalendarId: opts?.googleCalendarId,
           excludeExternalId: excludedExternalRef,
         })
-      : [];
+      : settings.connector === "microsoft"
+        ? await getExternalMicrosoftBusy(organizationId, {
+            fromUtc,
+            toUtc,
+            agendaId: opts?.agendaId,
+            excludeExternalId: excludedExternalRef,
+          })
+        : [];
 
   const allBusy = externalBusy.length > 0 ? [...busy, ...externalBusy] : busy;
 
@@ -219,15 +233,19 @@ async function getExternalGoogleBusy(
     fromUtc: Date;
     toUtc: Date;
     timezone: string;
+    agendaId?: string | null;
     googleCalendarId?: string | null;
     excludeExternalId?: string | null;
   }
 ): Promise<SlotUtc[]> {
   try {
-    const creds = await getGoogleCredentials(organizationId);
+    const creds = await getGoogleCredentials(organizationId, {
+      agendaId: opts.agendaId,
+    });
     if (!creds || creds.status !== "connected") return [];
     const calendarId = opts.googleCalendarId?.trim() || creds.calendarId;
-    const cacheKey = `${organizationId}:${calendarId}:${opts.fromUtc.toISOString()}:${opts.toUtc.toISOString()}`;
+    const scopeKey = opts.agendaId ?? "global";
+    const cacheKey = `${organizationId}:${scopeKey}:${calendarId}:${opts.fromUtc.toISOString()}:${opts.toUtc.toISOString()}`;
 
     if (!opts.excludeExternalId) {
       const cached = getCachedGoogleBusy(cacheKey);
@@ -250,6 +268,44 @@ async function getExternalGoogleBusy(
     return slots;
   } catch (err) {
     console.warn(`[agenda] no pude leer ocupado externo de Google:`, err);
+    return [];
+  }
+}
+
+async function getExternalMicrosoftBusy(
+  organizationId: string,
+  opts: {
+    fromUtc: Date;
+    toUtc: Date;
+    agendaId?: string | null;
+    excludeExternalId?: string | null;
+  }
+): Promise<SlotUtc[]> {
+  try {
+    const creds = await getMicrosoftCredentials(organizationId, {
+      agendaId: opts.agendaId,
+    });
+    if (!creds || creds.status !== "connected") return [];
+    const scopeKey = opts.agendaId ?? "global";
+    const cacheKey = `${organizationId}:${scopeKey}:${creds.calendarId}:${opts.fromUtc.toISOString()}:${opts.toUtc.toISOString()}`;
+
+    if (!opts.excludeExternalId) {
+      const cached = getCachedMicrosoftBusy(cacheKey);
+      if (cached) return cached;
+    }
+
+    const slots = await getMicrosoftBusyIntervals(creds, {
+      fromUtc: opts.fromUtc,
+      toUtc: opts.toUtc,
+      excludeExternalId: opts.excludeExternalId,
+    });
+
+    if (!opts.excludeExternalId) {
+      setCachedMicrosoftBusy(cacheKey, slots);
+    }
+    return slots;
+  } catch (err) {
+    console.warn(`[agenda] no pude leer ocupado externo de Microsoft:`, err);
     return [];
   }
 }

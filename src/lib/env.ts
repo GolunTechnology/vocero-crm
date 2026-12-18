@@ -56,6 +56,14 @@ export const envSchema = z.object({
     .url()
     .default("https://www.googleapis.com/calendar/v3"),
   GOOGLE_OAUTH_BASE_URL: z.string().url().default("https://oauth2.googleapis.com"),
+  MICROSOFT_OAUTH_BASE_URL: z
+    .string()
+    .url()
+    .default("https://login.microsoftonline.com"),
+  MICROSOFT_GRAPH_BASE_URL: z
+    .string()
+    .url()
+    .default("https://graph.microsoft.com/v1.0"),
   ALLOW_SIGNUP: z.string().optional(),
   AGENT_COALESCE_MS: z.coerce.number().int().min(0).default(6000),
   // 078: la espera cuando el último mensaje deja la ráfaga abierta («Hola»,

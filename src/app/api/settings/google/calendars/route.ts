@@ -2,14 +2,20 @@ import { withAuth } from "@/lib/api";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import { listGoogleCalendars } from "@/server/agenda/connectors/google";
 import { getGoogleCredentials } from "@/server/agenda/connectors/google-credentials";
+import { resolveCredentialScope } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
 /** Lista los calendarios de escritura disponibles en la cuenta de Google conectada. */
-export const GET = withAuth(async (session) => {
+export const GET = withAuth(async (session, req: Request) => {
   if (!agendaEnabled()) return agendaDisabledResponse();
+  const requestedAgendaId = new URL(req.url).searchParams.get("agendaId");
+  const scope = await resolveCredentialScope(session, requestedAgendaId);
+  if (!scope.ok) return scope.response;
 
-  const creds = await getGoogleCredentials(session.organizationId);
+  const creds = await getGoogleCredentials(session.organizationId, {
+    agendaId: scope.agendaId,
+  });
   if (!creds) {
     return Response.json({
       connected: false,

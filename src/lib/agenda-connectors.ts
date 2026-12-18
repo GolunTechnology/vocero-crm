@@ -11,13 +11,14 @@
  * aquí — ver docs/agenda-conectores.md.
  */
 
-export type ConnectorId = "enlace-fijo" | "zoom" | "google";
+export type ConnectorId = "enlace-fijo" | "zoom" | "google" | "microsoft";
 
 /** Orden en que se le presentan al operador. El soberano primero. */
 export const CONNECTOR_ORDER: readonly ConnectorId[] = [
   "enlace-fijo",
   "zoom",
   "google",
+  "microsoft",
 ];
 
 export type ConnectorMeta = {
@@ -64,6 +65,15 @@ export const CONNECTOR_META: Record<ConnectorId, ConnectorMeta> = {
     description:
       "Cada cita crea un evento en tu calendario con su enlace de Meet.",
     perBookingLink: true,
+    updatesMeeting: true,
+    writesCalendarEvent: true,
+    external: true,
+  },
+  microsoft: {
+    label: "Microsoft 365 / Outlook",
+    description:
+      "Cada cita crea un evento en Outlook / Microsoft 365 (con enlace de Teams si la cuenta lo admite).",
+    perBookingLink: false,
     updatesMeeting: true,
     writesCalendarEvent: true,
     external: true,

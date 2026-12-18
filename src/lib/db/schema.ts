@@ -1049,6 +1049,9 @@ export const zoomCredentials = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references((): AnyPgColumn => agenda.id, {
+      onDelete: "cascade",
+    }),
     accountId: text("account_id").notNull(),
     clientId: text("client_id").notNull(),
     secretCipher: text("secret_cipher").notNull(),
@@ -1061,13 +1064,20 @@ export const zoomCredentials = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("zoom_credentials_org_uq").on(t.organizationId)]
+  (t) => [
+    uniqueIndex("zoom_credentials_org_global_uq")
+      .on(t.organizationId)
+      .where(sql`${t.agendaId} IS NULL`),
+    uniqueIndex("zoom_credentials_org_agenda_uq")
+      .on(t.organizationId, t.agendaId)
+      .where(sql`${t.agendaId} IS NOT NULL`),
+  ]
 );
 
 /**
  * Credenciales del conector Google (Calendar + Meet), de la app de Google
- * Cloud del propio negocio. DOS secretos cifrados: el client secret y el
- * refresh token pegado una sola vez.
+ * Cloud del propio negocio o del especialista. DOS secretos cifrados: el
+ * client secret y el refresh token pegado una sola vez.
  */
 export const googleCredentials = pgTable(
   "google_credentials",
@@ -1076,6 +1086,9 @@ export const googleCredentials = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references((): AnyPgColumn => agenda.id, {
+      onDelete: "cascade",
+    }),
     clientId: text("client_id").notNull(),
     clientSecretCipher: text("client_secret_cipher").notNull(),
     clientSecretIv: text("client_secret_iv").notNull(),
@@ -1090,7 +1103,53 @@ export const googleCredentials = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("google_credentials_org_uq").on(t.organizationId)]
+  (t) => [
+    uniqueIndex("google_credentials_org_global_uq")
+      .on(t.organizationId)
+      .where(sql`${t.agendaId} IS NULL`),
+    uniqueIndex("google_credentials_org_agenda_uq")
+      .on(t.organizationId, t.agendaId)
+      .where(sql`${t.agendaId} IS NOT NULL`),
+  ]
+);
+
+/**
+ * Credenciales del conector Microsoft 365 / Outlook (clinica o especialista).
+ * Cifra tanto el client secret como el refresh token con AES-256-GCM.
+ */
+export const microsoftCredentials = pgTable(
+  "microsoft_credentials",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    agendaId: text("agenda_id").references((): AnyPgColumn => agenda.id, {
+      onDelete: "cascade",
+    }),
+    tenantId: text("tenant_id").notNull().default("common"),
+    clientId: text("client_id").notNull(),
+    clientSecretCipher: text("client_secret_cipher").notNull(),
+    clientSecretIv: text("client_secret_iv").notNull(),
+    clientSecretTag: text("client_secret_tag").notNull(),
+    refreshTokenCipher: text("refresh_token_cipher").notNull(),
+    refreshTokenIv: text("refresh_token_iv").notNull(),
+    refreshTokenTag: text("refresh_token_tag").notNull(),
+    calendarId: text("calendar_id").notNull().default("primary"),
+    status: text("status", { enum: ["connected", "error"] })
+      .notNull()
+      .default("connected"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("microsoft_credentials_org_global_uq")
+      .on(t.organizationId)
+      .where(sql`${t.agendaId} IS NULL`),
+    uniqueIndex("microsoft_credentials_org_agenda_uq")
+      .on(t.organizationId, t.agendaId)
+      .where(sql`${t.agendaId} IS NOT NULL`),
+  ]
 );
 
 export const agentTestCase = pgTable(

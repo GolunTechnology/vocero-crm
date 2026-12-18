@@ -5,7 +5,7 @@ import { isDoctor } from "@/lib/auth/roles";
 import { getSessionOrNull, type SessionContext } from "@/lib/auth/session";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
-import { getAgendaByUserId, type Agenda } from "@/server/agenda/agendas";
+import { getAgendaById, getAgendaByUserId, type Agenda } from "@/server/agenda/agendas";
 
 /**
  * Bloquea el acceso del rol `doctor` a rutas administrativas/generales del
@@ -97,4 +97,56 @@ export async function canDoctorReadConversation(
 ): Promise<boolean> {
   const allowed = await getDoctorBookedConversationIds(organizationId, userId);
   return allowed.has(conversationId);
+}
+
+/**
+ * Resuelve sobre qué calendario (`agendaId`) puede leer/escribir credenciales
+ * externas quien hace la petición:
+ *  - `doctor`: exclusivamente su propia agenda (`403` si pide otra o no tiene).
+ *  - staff: `null` (credencial global de la clínica) o el `agendaId` pedido
+ *    tras validar que pertenece a la organización.
+ */
+export async function resolveCredentialScope(
+  session: Pick<SessionContext, "organizationId" | "userId" | "role">,
+  requestedAgendaId?: string | null
+): Promise<{ ok: true; agendaId: string | null } | { ok: false; response: Response }> {
+  const requested = requestedAgendaId?.trim() || null;
+
+  if (isDoctor(session.role)) {
+    const own = await resolveDoctorAgenda(session.organizationId, session.userId);
+    if (!own) {
+      return {
+        ok: false,
+        response: apiError(
+          403,
+          "no_agenda",
+          "Tu usuario aún no tiene un calendario asignado"
+        ),
+      };
+    }
+    if (requested && requested !== own.id) {
+      return {
+        ok: false,
+        response: apiError(
+          403,
+          "forbidden",
+          "Solo puedes administrar las credenciales de tu propio calendario"
+        ),
+      };
+    }
+    return { ok: true, agendaId: own.id };
+  }
+
+  if (requested) {
+    const target = await getAgendaById(session.organizationId, requested);
+    if (!target) {
+      return {
+        ok: false,
+        response: apiError(404, "agenda_not_found", "Calendario no encontrado"),
+      };
+    }
+    return { ok: true, agendaId: target.id };
+  }
+
+  return { ok: true, agendaId: null };
 }

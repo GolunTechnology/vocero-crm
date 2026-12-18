@@ -1,10 +1,12 @@
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { scoped } from "@/lib/db/tenant";
 
 /**
- * 015 — Credenciales de la app de Google Cloud del propio negocio.
+ * 015 — Credenciales de la app de Google Cloud del propio negocio o de cada
+ * especialista.
  *
  * DOS secretos cifrados: el client secret y el refresh token que el dueño pega
  * una sola vez. Mismo mecanismo AES-256-GCM que el resto.
@@ -16,19 +18,12 @@ export type GoogleCreds = {
   refreshToken: string;
   calendarId: string;
   status: "connected" | "error";
+  agendaId?: string | null;
 };
 
-export async function getGoogleCredentials(
-  organizationId: string
-): Promise<GoogleCreds | null> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(schema.googleCredentials)
-    .where(scoped(schema.googleCredentials.organizationId, organizationId))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return null;
+function rowToCreds(
+  row: typeof schema.googleCredentials.$inferSelect
+): GoogleCreds {
   return {
     clientId: row.clientId,
     clientSecret: decryptSecret({
@@ -43,17 +38,57 @@ export async function getGoogleCredentials(
     }),
     calendarId: row.calendarId,
     status: row.status,
+    agendaId: row.agendaId ?? null,
   };
+}
+
+export async function getGoogleCredentials(
+  organizationId: string,
+  opts?: { agendaId?: string | null; exact?: boolean }
+): Promise<GoogleCreds | null> {
+  const db = getDb();
+  const agendaId = opts?.agendaId || null;
+
+  if (agendaId) {
+    const specific = await db
+      .select()
+      .from(schema.googleCredentials)
+      .where(
+        scoped(
+          schema.googleCredentials.organizationId,
+          organizationId,
+          eq(schema.googleCredentials.agendaId, agendaId)
+        )
+      )
+      .limit(1);
+    if (specific[0]) return rowToCreds(specific[0]);
+    if (opts?.exact) return null;
+  }
+
+  const rows = await db
+    .select()
+    .from(schema.googleCredentials)
+    .where(
+      scoped(
+        schema.googleCredentials.organizationId,
+        organizationId,
+        isNull(schema.googleCredentials.agendaId)
+      )
+    )
+    .limit(1);
+  return rows[0] ? rowToCreds(rows[0]) : null;
 }
 
 export async function saveGoogleCredentials(input: {
   organizationId: string;
+  agendaId?: string | null;
   clientId: string;
   clientSecret: string;
   refreshToken: string;
   calendarId?: string | null;
 }): Promise<void> {
   const db = getDb();
+  const agendaId = input.agendaId || null;
   const secret = encryptSecret(input.clientSecret);
   const refresh = encryptSecret(input.refreshToken);
   const values = {
@@ -67,37 +102,79 @@ export async function saveGoogleCredentials(input: {
     calendarId: input.calendarId?.trim() || "primary",
     status: "connected" as const,
   };
-  await db
-    .insert(schema.googleCredentials)
-    .values({
+
+  const existing = await db
+    .select({ id: schema.googleCredentials.id })
+    .from(schema.googleCredentials)
+    .where(
+      scoped(
+        schema.googleCredentials.organizationId,
+        input.organizationId,
+        agendaId
+          ? eq(schema.googleCredentials.agendaId, agendaId)
+          : isNull(schema.googleCredentials.agendaId)
+      )
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    await db
+      .update(schema.googleCredentials)
+      .set({ ...values, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.googleCredentials.id, existing[0].id),
+          eq(schema.googleCredentials.organizationId, input.organizationId)
+        )
+      );
+  } else {
+    await db.insert(schema.googleCredentials).values({
       id: newId("googleCredentials"),
       organizationId: input.organizationId,
+      agendaId,
       ...values,
-    })
-    .onConflictDoUpdate({
-      target: [schema.googleCredentials.organizationId],
-      set: { ...values, updatedAt: new Date() },
     });
+  }
   clearGoogleTokenCache();
 }
 
 export async function deleteGoogleCredentials(
-  organizationId: string
+  organizationId: string,
+  agendaId?: string | null
 ): Promise<void> {
   const db = getDb();
   await db
     .delete(schema.googleCredentials)
-    .where(scoped(schema.googleCredentials.organizationId, organizationId));
+    .where(
+      scoped(
+        schema.googleCredentials.organizationId,
+        organizationId,
+        agendaId
+          ? eq(schema.googleCredentials.agendaId, agendaId)
+          : isNull(schema.googleCredentials.agendaId)
+      )
+    );
   clearGoogleTokenCache();
 }
 
 /** El estado `error` se escribe de verdad (ver zoom-credentials). */
-export async function markGoogleError(organizationId: string): Promise<void> {
+export async function markGoogleError(
+  organizationId: string,
+  agendaId?: string | null
+): Promise<void> {
   const db = getDb();
   await db
     .update(schema.googleCredentials)
     .set({ status: "error", updatedAt: new Date() })
-    .where(scoped(schema.googleCredentials.organizationId, organizationId));
+    .where(
+      scoped(
+        schema.googleCredentials.organizationId,
+        organizationId,
+        agendaId
+          ? eq(schema.googleCredentials.agendaId, agendaId)
+          : isNull(schema.googleCredentials.agendaId)
+      )
+    );
 }
 
 export function secretLast4(secret: string): string {

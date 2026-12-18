@@ -1,10 +1,12 @@
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { scoped } from "@/lib/db/tenant";
 
 /**
- * 015 — Credenciales de la app Server-to-Server de Zoom del propio negocio.
+ * 015 — Credenciales de la app Server-to-Server de Zoom del propio negocio o de
+ * cada especialista.
  *
  * Mismo mecanismo de cifrado que el token de WhatsApp: un segundo mecanismo
  * sería un segundo mecanismo que auditar. Hacia fuera solo salen los últimos 4
@@ -16,19 +18,12 @@ export type ZoomCreds = {
   clientId: string;
   clientSecret: string;
   status: "connected" | "error";
+  agendaId?: string | null;
 };
 
-export async function getZoomCredentials(
-  organizationId: string
-): Promise<ZoomCreds | null> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(schema.zoomCredentials)
-    .where(scoped(schema.zoomCredentials.organizationId, organizationId))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return null;
+function rowToCreds(
+  row: typeof schema.zoomCredentials.$inferSelect
+): ZoomCreds {
   return {
     accountId: row.accountId,
     clientId: row.clientId,
@@ -38,16 +33,56 @@ export async function getZoomCredentials(
       tag: row.secretTag,
     }),
     status: row.status,
+    agendaId: row.agendaId ?? null,
   };
+}
+
+export async function getZoomCredentials(
+  organizationId: string,
+  opts?: { agendaId?: string | null; exact?: boolean }
+): Promise<ZoomCreds | null> {
+  const db = getDb();
+  const agendaId = opts?.agendaId || null;
+
+  if (agendaId) {
+    const specific = await db
+      .select()
+      .from(schema.zoomCredentials)
+      .where(
+        scoped(
+          schema.zoomCredentials.organizationId,
+          organizationId,
+          eq(schema.zoomCredentials.agendaId, agendaId)
+        )
+      )
+      .limit(1);
+    if (specific[0]) return rowToCreds(specific[0]);
+    if (opts?.exact) return null;
+  }
+
+  const rows = await db
+    .select()
+    .from(schema.zoomCredentials)
+    .where(
+      scoped(
+        schema.zoomCredentials.organizationId,
+        organizationId,
+        isNull(schema.zoomCredentials.agendaId)
+      )
+    )
+    .limit(1);
+  return rows[0] ? rowToCreds(rows[0]) : null;
 }
 
 export async function saveZoomCredentials(input: {
   organizationId: string;
+  agendaId?: string | null;
   accountId: string;
   clientId: string;
   clientSecret: string;
 }): Promise<void> {
   const db = getDb();
+  const agendaId = input.agendaId || null;
   const enc = encryptSecret(input.clientSecret);
   const values = {
     accountId: input.accountId,
@@ -57,28 +92,59 @@ export async function saveZoomCredentials(input: {
     secretTag: enc.tag,
     status: "connected" as const,
   };
-  await db
-    .insert(schema.zoomCredentials)
-    .values({
+
+  const existing = await db
+    .select({ id: schema.zoomCredentials.id })
+    .from(schema.zoomCredentials)
+    .where(
+      scoped(
+        schema.zoomCredentials.organizationId,
+        input.organizationId,
+        agendaId
+          ? eq(schema.zoomCredentials.agendaId, agendaId)
+          : isNull(schema.zoomCredentials.agendaId)
+      )
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    await db
+      .update(schema.zoomCredentials)
+      .set({ ...values, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.zoomCredentials.id, existing[0].id),
+          eq(schema.zoomCredentials.organizationId, input.organizationId)
+        )
+      );
+  } else {
+    await db.insert(schema.zoomCredentials).values({
       id: newId("zoomCredentials"),
       organizationId: input.organizationId,
+      agendaId,
       ...values,
-    })
-    .onConflictDoUpdate({
-      target: [schema.zoomCredentials.organizationId],
-      set: { ...values, updatedAt: new Date() },
     });
+  }
   // El token cacheado se emitió con las credenciales viejas.
   clearZoomTokenCache();
 }
 
 export async function deleteZoomCredentials(
-  organizationId: string
+  organizationId: string,
+  agendaId?: string | null
 ): Promise<void> {
   const db = getDb();
   await db
     .delete(schema.zoomCredentials)
-    .where(scoped(schema.zoomCredentials.organizationId, organizationId));
+    .where(
+      scoped(
+        schema.zoomCredentials.organizationId,
+        organizationId,
+        agendaId
+          ? eq(schema.zoomCredentials.agendaId, agendaId)
+          : isNull(schema.zoomCredentials.agendaId)
+      )
+    );
   clearZoomTokenCache();
 }
 
@@ -87,12 +153,23 @@ export async function deleteZoomCredentials(
  * proveedor rechaza la autenticación: si nadie lo escribiera, el dueño se
  * enteraría por el cliente que no recibió su enlace.
  */
-export async function markZoomError(organizationId: string): Promise<void> {
+export async function markZoomError(
+  organizationId: string,
+  agendaId?: string | null
+): Promise<void> {
   const db = getDb();
   await db
     .update(schema.zoomCredentials)
     .set({ status: "error", updatedAt: new Date() })
-    .where(scoped(schema.zoomCredentials.organizationId, organizationId));
+    .where(
+      scoped(
+        schema.zoomCredentials.organizationId,
+        organizationId,
+        agendaId
+          ? eq(schema.zoomCredentials.agendaId, agendaId)
+          : isNull(schema.zoomCredentials.agendaId)
+      )
+    );
 }
 
 /** Últimos 4 del secreto, para la UI. Jamás el secreto. */

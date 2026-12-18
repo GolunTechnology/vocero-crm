@@ -192,9 +192,10 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
     setSlots(data.slots.slice(0, 5));
   }
 
-  async function loadGoogleCalendars() {
+  async function loadGoogleCalendars(agendaId: string | null = selectedId) {
     setLoadingGoogleCalendars(true);
-    const res = await fetch("/api/settings/google/calendars").catch(
+    const qs = agendaId ? `?agendaId=${encodeURIComponent(agendaId)}` : "";
+    const res = await fetch(`/api/settings/google/calendars${qs}`).catch(
       () => null
     );
     setLoadingGoogleCalendars(false);
@@ -217,10 +218,13 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
     setTestingCalendar(true);
     setCalendarTestMsg(null);
     const calId = agendaMeta.googleCalendarId.trim();
+    const payload: Record<string, string> = {};
+    if (calId) payload.calendarId = calId;
+    if (selectedId) payload.agendaId = selectedId;
     const res = await fetch("/api/settings/google/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(calId ? { calendarId: calId } : {}),
+      body: JSON.stringify(payload),
     }).catch(() => null);
     setTestingCalendar(false);
     if (!res?.ok) {
@@ -285,9 +289,10 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
 
   useEffect(() => {
     if (draft?.connector === "google") {
-      void loadGoogleCalendars();
+      void loadGoogleCalendars(selectedId);
     }
-  }, [draft?.connector]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.connector, selectedId]);
 
   function selectTarget(id: string | null, sourceAgendas = agendas) {
     setError(null);
@@ -1078,12 +1083,16 @@ export function AgendaClient({ doctorMode = false }: { doctorMode?: boolean }) {
         {error && <span className="text-sm text-destructive">{error}</span>}
       </div>
 
-      {!doctorMode && draft.connector !== "enlace-fijo" && (
+      {draft.connector !== "enlace-fijo" && (
         <ConnectorCredentials
+          key={`${draft.connector}-${selectedId ?? "global"}`}
           connector={draft.connector}
+          agendaId={selectedId}
+          agendaName={selectedAgenda?.name ?? null}
+          doctorMode={doctorMode}
           onChanged={
             draft.connector === "google"
-              ? () => void loadGoogleCalendars()
+              ? () => void loadGoogleCalendars(selectedId)
               : undefined
           }
         />

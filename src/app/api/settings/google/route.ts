@@ -8,25 +8,45 @@ import {
   saveGoogleCredentials,
   secretLast4,
 } from "@/server/agenda/connectors/google-credentials";
+import { resolveCredentialScope } from "@/server/auth/doctor";
 
 export const dynamic = "force-dynamic";
 
 /** 015 — Conexión de Google Calendar. Los secretos entran y no vuelven a salir. */
 
-export const GET = withAuth(async (session) => {
+export const GET = withAuth(async (session, req: Request) => {
   if (!agendaEnabled()) return agendaDisabledResponse();
-  const creds = await getGoogleCredentials(session.organizationId);
-  if (!creds) return Response.json({ connection: null });
+  const requestedAgendaId = new URL(req.url).searchParams.get("agendaId");
+  const scope = await resolveCredentialScope(session, requestedAgendaId);
+  if (!scope.ok) return scope.response;
+
+  const creds = await getGoogleCredentials(session.organizationId, {
+    agendaId: scope.agendaId,
+    exact: true,
+  });
+  if (!creds) {
+    if (!scope.agendaId) return Response.json({ connection: null });
+    const clinicCreds = await getGoogleCredentials(session.organizationId, {
+      agendaId: null,
+      exact: true,
+    });
+    return Response.json({
+      connection: null,
+      inherited: Boolean(clinicCreds),
+    });
+  }
   return Response.json({
     connection: {
       status: creds.status,
       secretLast4: secretLast4(creds.clientSecret),
       fields: { clientId: creds.clientId, calendarId: creds.calendarId },
     },
+    ...(scope.agendaId ? { inherited: false } : {}),
   });
 });
 
 const credsSchema = z.object({
+  agendaId: z.string().trim().min(1).nullable().optional(),
   clientId: z.string().trim().min(1),
   clientSecret: z.string().trim().min(1),
   refreshToken: z.string().trim().min(1),
@@ -38,9 +58,14 @@ export const PUT = withAuth(async (session, req: Request) => {
   const body = await parseBody(req, credsSchema);
   if (!body.ok) return body.response;
 
+  const scope = await resolveCredentialScope(session, body.data.agendaId);
+  if (!scope.ok) return scope.response;
+
   const calendarId = body.data.calendarId?.trim() || "primary";
   const check = await googleConnector.testConnection({
-    ...body.data,
+    clientId: body.data.clientId,
+    clientSecret: body.data.clientSecret,
+    refreshToken: body.data.refreshToken,
     calendarId,
     status: "connected",
   });
@@ -48,7 +73,10 @@ export const PUT = withAuth(async (session, req: Request) => {
 
   await saveGoogleCredentials({
     organizationId: session.organizationId,
-    ...body.data,
+    agendaId: scope.agendaId,
+    clientId: body.data.clientId,
+    clientSecret: body.data.clientSecret,
+    refreshToken: body.data.refreshToken,
     calendarId,
   });
 
@@ -58,11 +86,16 @@ export const PUT = withAuth(async (session, req: Request) => {
       secretLast4: secretLast4(body.data.clientSecret),
       fields: { clientId: body.data.clientId, calendarId },
     },
+    ...(scope.agendaId ? { inherited: false } : {}),
   });
 });
 
-export const DELETE = withAuth(async (session) => {
+export const DELETE = withAuth(async (session, req: Request) => {
   if (!agendaEnabled()) return agendaDisabledResponse();
-  await deleteGoogleCredentials(session.organizationId);
+  const requestedAgendaId = new URL(req.url).searchParams.get("agendaId");
+  const scope = await resolveCredentialScope(session, requestedAgendaId);
+  if (!scope.ok) return scope.response;
+
+  await deleteGoogleCredentials(session.organizationId, scope.agendaId);
   return Response.json({ ok: true });
 });
