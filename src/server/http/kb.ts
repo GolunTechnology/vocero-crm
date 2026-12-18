@@ -10,7 +10,7 @@ import { getAgendaById } from "@/server/agenda/agendas";
 import { resolveDoctorAgenda } from "@/server/auth/doctor";
 
 
-export const GET = conSesion(async (session, req?: Request) => {
+export const GET = conSesion(async (session, req: Request) => {
   const db = getDb();
 
   if (isDoctor(session.role)) {
@@ -30,7 +30,7 @@ export const GET = conSesion(async (session, req?: Request) => {
     return Response.json({ entries });
   }
 
-  const agendaParam = req ? new URL(req.url).searchParams.get("agendaId") : null;
+  const agendaParam = new URL(req.url).searchParams.get("agendaId");
   const extraFilter =
     agendaParam === "general"
       ? isNull(schema.kbEntry.agendaId)
