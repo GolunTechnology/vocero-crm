@@ -37,6 +37,7 @@ const agendaFieldsSchema = z.object({
     })
     .optional(),
   meetingLink: z.string().nullish(),
+  includeVideoLink: z.boolean().optional(),
   googleCalendarId: z.string().nullish(),
   userId: z.string().nullish(),
   active: z.boolean().optional(),

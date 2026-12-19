@@ -50,6 +50,7 @@ export type Agenda = {
   timezone: string;
   connector: ConnectorId;
   meetingLink: string | null;
+  includeVideoLink?: boolean;
   googleCalendarId: string | null;
   userId: string | null;
   active: boolean;
@@ -71,6 +72,7 @@ export type AgendaInput = {
   timezone?: string;
   connector?: string;
   meetingLink?: string | null;
+  includeVideoLink?: boolean;
   googleCalendarId?: string | null;
   userId?: string | null;
   active?: boolean;
@@ -88,6 +90,7 @@ export type ValidatedAgendaFields = {
   timezone: string;
   connector: ConnectorId;
   meetingLink: string | null;
+  includeVideoLink: boolean;
   googleCalendarId: string | null;
   active: boolean;
 };
@@ -203,6 +206,10 @@ export function validateAgendaFields(
         ? input.meetingLink
         : fallback.meetingLink
     ),
+    includeVideoLink:
+      typeof input.includeVideoLink === "boolean"
+        ? input.includeVideoLink
+        : (fallback.includeVideoLink ?? true),
     googleCalendarId,
     active:
       typeof input.active === "boolean"
@@ -223,6 +230,7 @@ export function agendaToSettings(
     | "timezone"
     | "connector"
     | "meetingLink"
+    | "includeVideoLink"
   >
 ): CalendarSettings {
   return {
@@ -234,6 +242,7 @@ export function agendaToSettings(
     timezone: item.timezone,
     connector: item.connector,
     meetingLink: item.meetingLink,
+    includeVideoLink: item.includeVideoLink ?? true,
   };
 }
 
@@ -252,6 +261,7 @@ function rowToAgenda(row: typeof schema.agenda.$inferSelect): Agenda {
     timezone: row.timezone,
     connector: isConnectorId(row.connector) ? row.connector : DEFAULT_CONNECTOR,
     meetingLink: row.meetingLink,
+    includeVideoLink: row.includeVideoLink,
     googleCalendarId: row.googleCalendarId,
     userId: row.userId ?? null,
     active: row.active,

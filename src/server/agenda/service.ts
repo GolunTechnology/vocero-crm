@@ -678,6 +678,7 @@ async function deliverMeeting(
       ? `${topicBase} (${opts.agendaName})`
       : topicBase;
 
+    const includeVideoLink = settings.includeVideoLink !== false;
     // Si la cita YA tiene reunión, esto es un reintento: se vuelve a leer, no
     // se crea otra. Sin esta rama, reintentar el enlace de un evento de Google
     // dejaría al dueño con dos citas en su calendario.
@@ -690,15 +691,19 @@ async function deliverMeeting(
             durationMinutes: booking.durationMinutes,
             timezone: settings.timezone,
             notes: booking.notes ?? undefined,
+            includeVideoLink,
           });
 
     return await persistDelivery(booking.id, {
       externalRef: meeting.externalId ?? booking.externalRef,
       meetingLink: meeting.joinUrl,
       // Un conector que promete enlace por cita y no lo trajo todavía deja la
-      // cita "sin enlace" — reintentable. `enlace-fijo` sin sala configurada,
-      // en cambio, no tiene nada pendiente: simplemente no hay enlace.
-      linkPending: CONNECTOR_META[connectorId].perBookingLink && !meeting.joinUrl,
+      // cita "sin enlace" — reintentable. En citas presenciales
+      // (`includeVideoLink === false`) nunca queda pendiente ni se envía link.
+      linkPending:
+        includeVideoLink &&
+        CONNECTOR_META[connectorId].perBookingLink &&
+        !meeting.joinUrl,
     });
   } catch (err) {
     console.warn(

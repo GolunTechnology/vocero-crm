@@ -43,6 +43,8 @@ export type CalendarSettings = {
   connector: ConnectorId;
   /** Sala fija del conector `enlace-fijo`; null ⇒ citas sin link. */
   meetingLink: string | null;
+  /** false = cita presencial (sin Google Meet / Microsoft Teams). */
+  includeVideoLink?: boolean;
 };
 
 /** Lo que ve una instancia recién encendida: útil sin configurar nada. */
@@ -55,6 +57,7 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarSettings = {
   timezone: DEFAULT_TIMEZONE,
   connector: DEFAULT_CONNECTOR,
   meetingLink: null,
+  includeVideoLink: true,
 };
 
 export const LIMITS = {
@@ -89,6 +92,7 @@ export async function getSettings(
     // puede dejar la agenda inservible: se degrada al soberano.
     connector: isConnectorId(row.connector) ? row.connector : DEFAULT_CONNECTOR,
     meetingLink: row.meetingLink,
+    includeVideoLink: row.includeVideoLink,
   };
 }
 
@@ -158,6 +162,10 @@ export async function upsertSettings(
     meetingLink: normalizeLink(
       input.meetingLink !== undefined ? input.meetingLink : current.meetingLink
     ),
+    includeVideoLink:
+      typeof input.includeVideoLink === "boolean"
+        ? input.includeVideoLink
+        : (current.includeVideoLink ?? true),
   };
 
   const db = getDb();
@@ -170,6 +178,7 @@ export async function upsertSettings(
     timezone: next.timezone,
     connector: next.connector,
     meetingLink: next.meetingLink,
+    includeVideoLink: next.includeVideoLink ?? true,
   };
   await db
     .insert(schema.calendarSettings)

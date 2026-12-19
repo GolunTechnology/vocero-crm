@@ -47,6 +47,7 @@ const putSchema = z.object({
     })
     .optional(),
   meetingLink: z.string().nullish(),
+  includeVideoLink: z.boolean().optional(),
 });
 
 /**

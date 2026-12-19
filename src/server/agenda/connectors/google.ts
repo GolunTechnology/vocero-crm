@@ -171,32 +171,43 @@ export const googleConnector: AgendaConnector<GoogleCreds> = {
     const endUtc = new Date(
       Date.parse(req.startUtc) + req.durationMinutes * 60_000
     ).toISOString();
+    const wantVideo = req.includeVideoLink !== false;
+
+    const payload: Record<string, unknown> = {
+      summary: req.topic,
+      description: req.notes ?? undefined,
+      start: { dateTime: req.startUtc, timeZone: "UTC" },
+      end: { dateTime: endUtc, timeZone: "UTC" },
+    };
+    if (wantVideo) {
+      payload.conferenceData = {
+        createRequest: {
+          // Google exige un id de petición propio; el instante lo hace
+          // único por cita sin necesitar aleatoriedad.
+          requestId: `vocero-${Date.parse(req.startUtc)}`,
+          conferenceSolutionKey: { type: "hangoutsMeet" },
+        },
+      };
+    }
 
     const created = (await googleFetch(
       creds,
-      `${eventsPath(creds)}?conferenceDataVersion=1`,
+      wantVideo
+        ? `${eventsPath(creds)}?conferenceDataVersion=1`
+        : eventsPath(creds),
       {
         method: "POST",
-        body: JSON.stringify({
-          summary: req.topic,
-          description: req.notes ?? undefined,
-          start: { dateTime: req.startUtc, timeZone: "UTC" },
-          end: { dateTime: endUtc, timeZone: "UTC" },
-          conferenceData: {
-            createRequest: {
-              // Google exige un id de petición propio; el instante lo hace
-              // único por cita sin necesitar aleatoriedad.
-              requestId: `vocero-${Date.parse(req.startUtc)}`,
-              conferenceSolutionKey: { type: "hangoutsMeet" },
-            },
-          },
-        }),
+        body: JSON.stringify(payload),
       }
     )) as GoogleEvent | null;
 
     const eventId = created?.id ?? null;
     if (!eventId) {
       throw new ConnectorError("google", "Google no devolvió el evento creado");
+    }
+
+    if (!wantVideo) {
+      return { externalId: eventId, joinUrl: null };
     }
 
     let link = meetLinkOf(created);

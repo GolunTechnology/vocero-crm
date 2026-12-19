@@ -883,6 +883,8 @@ export const calendarSettings = pgTable(
     connector: text("connector").notNull().default("enlace-fijo"),
     /** Sala fija del conector `enlace-fijo`; null ⇒ citas sin link. */
     meetingLink: text("meeting_link"),
+    /** false = cita presencial (crea evento en el calendario sin Meet/Teams). */
+    includeVideoLink: boolean("include_video_link").notNull().default(true),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -910,6 +912,7 @@ export const agenda = pgTable(
     timezone: text("timezone").notNull().default("America/Mexico_City"),
     connector: text("connector").notNull().default("enlace-fijo"),
     meetingLink: text("meeting_link"),
+    includeVideoLink: boolean("include_video_link").notNull().default(true),
     googleCalendarId: text("google_calendar_id"),
     active: boolean("active").notNull().default(true),
     isDefault: boolean("is_default").notNull().default(false),

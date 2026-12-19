@@ -37,6 +37,7 @@ type Settings = {
   timezone: string;
   connector: ConnectorId;
   meetingLink: string | null;
+  includeVideoLink?: boolean;
 };
 
 type GoogleCalendarOption = {
@@ -88,6 +89,7 @@ function toSettings(item: AgendaItem): Settings {
     timezone: item.timezone,
     connector: item.connector,
     meetingLink: item.meetingLink,
+    includeVideoLink: item.includeVideoLink !== false,
   };
 }
 
@@ -429,6 +431,7 @@ export function AgendaClient({
       meetingLink: draft.meetingLink?.trim()
         ? draft.meetingLink.trim()
         : null,
+      includeVideoLink: draft.includeVideoLink !== false,
     };
 
     if (selectedId === null) {
@@ -952,6 +955,29 @@ export function AgendaClient({
               </button>
             );
           })}
+
+          {(draft.connector === "google" || draft.connector === "microsoft") && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-sm border bg-muted/40 p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.includeVideoLink !== false}
+                onChange={(e) => patch({ includeVideoLink: e.target.checked })}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <span className="min-w-0">
+                <span className="block font-medium">
+                  {draft.connector === "microsoft"
+                    ? "Incluir enlace de videollamada (Microsoft Teams)"
+                    : "Incluir enlace de videollamada (Google Meet)"}
+                </span>
+                <span className="mt-0.5 block text-xs text-text-2">
+                  Desmárcalo para citas presenciales: el evento se crea en el
+                  calendario sin enlace de videollamada ni se envía link al
+                  paciente por WhatsApp.
+                </span>
+              </span>
+            </label>
+          )}
         </CardContent>
       </Card>
 

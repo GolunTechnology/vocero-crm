@@ -281,6 +281,13 @@
       "when": 1797540000000,
       "tag": "0039_doctor_calendar_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797550000000,
+      "tag": "0040_agenda_video_link",
+      "breakpoints": true
     }
   ]
 }

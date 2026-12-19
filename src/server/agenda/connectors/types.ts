@@ -29,6 +29,8 @@ export type MeetingRequest = {
   /** Zona IANA del negocio: el proveedor la usa para mostrarla a los suyos. */
   timezone: string;
   notes?: string;
+  /** false = cita presencial (crea evento en el calendario sin Meet/Teams). */
+  includeVideoLink?: boolean;
 };
 
 export type MeetingResult = {

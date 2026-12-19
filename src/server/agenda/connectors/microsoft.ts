@@ -161,7 +161,20 @@ export const microsoftConnector: AgendaConnector<MicrosoftCreds> = {
       ...dates,
     };
 
+    const wantVideo = req.includeVideoLink !== false;
     let created: MicrosoftEvent | null = null;
+    if (!wantVideo) {
+      created = (await microsoftFetch(
+        creds,
+        `${calendarBasePath(creds)}/events`,
+        {
+          method: "POST",
+          body: JSON.stringify(basePayload),
+        }
+      )) as MicrosoftEvent | null;
+      return { externalId: created?.id ?? null, joinUrl: null };
+    }
+
     try {
       created = (await microsoftFetch(
         creds,
