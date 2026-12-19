@@ -100,6 +100,17 @@ export function DoctorProfileClient({
   const [member, setMember] = useState<DoctorProfileMember>(initialMember);
   const [agendas, setAgendas] = useState<AgendaSummary[]>(initialAgendas);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (
+      agendaFeatureEnabled &&
+      (params.has("google_oauth") || params.get("tab") === "agenda")
+    ) {
+      setTab("agenda");
+    }
+  }, [agendaFeatureEnabled]);
+
   // Cuenta y perfil
   const [name, setName] = useState(initialMember.name);
   const [email, setEmail] = useState(initialMember.email);

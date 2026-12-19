@@ -364,7 +364,11 @@ describe("Slice 10 — resolución por doctor con fallback y aislamiento de endp
       connection: unknown;
       inherited?: boolean;
     };
-    expect(body).toEqual({ connection: null, inherited: true });
+    expect(body).toEqual({
+      connection: null,
+      inherited: true,
+      oauthAvailable: false,
+    });
 
     // Doctor con credenciales propias de Microsoft -> las ve sin secretos en claro
     mocks.dbQueue = [[encryptedMsRow({ agendaId: "agd_luis", clientId: "ms_luis" })]];

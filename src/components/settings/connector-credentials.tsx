@@ -132,6 +132,8 @@ export function ConnectorCredentials({
 
   const [connection, setConnection] = useState<Connection | null>(null);
   const [inherited, setInherited] = useState(false);
+  const [oauthAvailable, setOauthAvailable] = useState(false);
+  const [returnPath, setReturnPath] = useState("/settings/calendar");
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{
@@ -142,19 +144,53 @@ export function ConnectorCredentials({
   const scopeQs = agendaId ? `?agendaId=${encodeURIComponent(agendaId)}` : "";
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    setReturnPath(window.location.pathname);
+
+    if (connector !== "google") return;
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("google_oauth");
+    if (!status) return;
+    const reason = params.get("reason");
+    if (status === "ok") {
+      setMessage({
+        kind: "ok",
+        text: "Google Calendar conectado con 1 clic ✓",
+      });
+      onChanged?.();
+    } else {
+      setMessage({
+        kind: "error",
+        text:
+          reason === "cancelled"
+            ? "Se canceló la autorización en Google."
+            : "No se pudo completar la conexión con Google. Intenta de nuevo.",
+      });
+    }
+    params.delete("google_oauth");
+    params.delete("reason");
+    const nextQs = params.toString();
+    const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connector]);
+
+  useEffect(() => {
     setConnection(null);
     setInherited(false);
+    setOauthAvailable(false);
     setValues({});
-    setMessage(null);
     void (async () => {
       const res = await fetch(`/api/settings/${connector}${scopeQs}`).catch(() => null);
       if (!res?.ok) return;
       const data = (await res.json()) as {
         connection: Connection | null;
         inherited?: boolean;
+        oauthAvailable?: boolean;
       };
       setConnection(data.connection);
       setInherited(Boolean(data.inherited));
+      setOauthAvailable(Boolean(data.oauthAvailable));
       if (data.connection) setValues({ ...data.connection.fields });
     })();
   }, [connector, scopeQs]);
@@ -215,25 +251,28 @@ export function ConnectorCredentials({
       ? `Conectar ${meta.label} — ${agendaName}`
       : `Conectar ${meta.label}`;
 
+  const showOneClick = connector === "google" && oauthAvailable;
+  const oauthStartHref = `/api/settings/google/oauth/start?${
+    agendaId ? `agendaId=${encodeURIComponent(agendaId)}&` : ""
+  }returnTo=${encodeURIComponent(returnPath)}`;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>{cardTitle}</CardTitle>
-        <CardDescription>{help.title}.</CardDescription>
+        <CardDescription>
+          {showOneClick
+            ? "Autoriza tu cuenta de Google en un solo clic para sincronizar tus citas y enlaces de Meet."
+            : `${help.title}.`}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {inherited && !connection && (
           <p className="rounded-sm border border-border-strong bg-muted/50 px-3 py-2 text-xs text-text-2">
             Actualmente estás usando la cuenta general de la clínica. Si prefieres usar tu cuenta
-            personal de {meta.label}, pega tus credenciales aquí abajo y pulsa «Conectar».
+            personal de {meta.label}, conéctala aquí abajo.
           </p>
         )}
-
-        <ul className="list-disc space-y-1 pl-5 text-xs text-text-2">
-          {help.items.map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ul>
 
         {connection?.status === "error" && (
           <p className="rounded-sm border border-danger-soft bg-danger-tint px-3 py-2 text-sm text-danger-text">
@@ -242,57 +281,159 @@ export function ConnectorCredentials({
           </p>
         )}
 
-        <div className="space-y-3">
-          {fields.map((f) => (
-            <div key={f.name} className="space-y-1.5">
-              <Label htmlFor={`${connector}-${f.name}`}>{f.label}</Label>
-              <Input
-                id={`${connector}-${f.name}`}
-                type={f.secret ? "password" : "text"}
-                value={values[f.name] ?? ""}
-                placeholder={
-                  f.secret && connection?.secretLast4
-                    ? `•••• ${connection.secretLast4}`
-                    : f.placeholder
-                }
-                onChange={(e) =>
-                  setValues((v) => ({ ...v, [f.name]: e.target.value }))
-                }
-              />
-              {f.help && <p className="text-xs text-text-3">{f.help}</p>}
+        {showOneClick ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-3.5">
+              <a
+                href={oauthStartHref}
+                className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+              >
+                {connection
+                  ? "Cambiar / Reconectar cuenta de Google"
+                  : "Conectar con Google Calendar (1 clic)"}
+              </a>
+              {connection && (
+                <>
+                  <span className="text-xs font-medium text-success-text">
+                    Conectado ({connection.fields.calendarId || "primary"})
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => submit("test")}
+                    disabled={busy}
+                  >
+                    Probar
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={disconnect}
+                    disabled={busy}
+                    className="text-xs text-text-3 hover:text-foreground"
+                  >
+                    Desconectar
+                  </button>
+                </>
+              )}
+              {message && (
+                <span
+                  className={
+                    message.kind === "ok"
+                      ? "w-full text-sm text-brand-text"
+                      : "w-full text-sm text-destructive"
+                  }
+                >
+                  {message.text}
+                </span>
+              )}
             </div>
-          ))}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="outline" onClick={() => submit("test")} disabled={busy}>
-            Probar
-          </Button>
-          <Button onClick={() => submit("save")} disabled={busy}>
-            {connection ? "Actualizar" : "Conectar"}
-          </Button>
-          {connection && (
-            <button
-              type="button"
-              onClick={disconnect}
-              disabled={busy}
-              className="text-sm text-text-3 hover:text-foreground"
-            >
-              Desconectar
-            </button>
-          )}
-          {message && (
-            <span
-              className={
-                message.kind === "ok"
-                  ? "text-sm text-brand-text"
-                  : "text-sm text-destructive"
-              }
-            >
-              {message.text}
-            </span>
-          )}
-        </div>
+            <details className="rounded-md border px-3 py-2">
+              <summary className="cursor-pointer select-none text-xs font-medium text-text-2">
+                Configuración manual avanzada (pegar credenciales)
+              </summary>
+              <div className="mt-3 space-y-4">
+                <ul className="list-disc space-y-1 pl-5 text-xs text-text-2">
+                  {help.items.map((item, i) => (
+                    <li key={i}>{item}</li>
+                  ))}
+                </ul>
+
+                <div className="space-y-3">
+                  {fields.map((f) => (
+                    <div key={f.name} className="space-y-1.5">
+                      <Label htmlFor={`${connector}-${f.name}`}>{f.label}</Label>
+                      <Input
+                        id={`${connector}-${f.name}`}
+                        type={f.secret ? "password" : "text"}
+                        value={values[f.name] ?? ""}
+                        placeholder={
+                          f.secret && connection?.secretLast4
+                            ? `•••• ${connection.secretLast4}`
+                            : f.placeholder
+                        }
+                        onChange={(e) =>
+                          setValues((v) => ({ ...v, [f.name]: e.target.value }))
+                        }
+                      />
+                      {f.help && <p className="text-xs text-text-3">{f.help}</p>}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="outline" onClick={() => submit("test")} disabled={busy}>
+                    Probar
+                  </Button>
+                  <Button onClick={() => submit("save")} disabled={busy}>
+                    {connection ? "Actualizar" : "Conectar"}
+                  </Button>
+                </div>
+              </div>
+            </details>
+          </div>
+        ) : (
+          <>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-text-2">
+              {help.items.map((item, i) => (
+                <li key={i}>{item}</li>
+              ))}
+            </ul>
+
+            <div className="space-y-3">
+              {fields.map((f) => (
+                <div key={f.name} className="space-y-1.5">
+                  <Label htmlFor={`${connector}-${f.name}`}>{f.label}</Label>
+                  <Input
+                    id={`${connector}-${f.name}`}
+                    type={f.secret ? "password" : "text"}
+                    value={values[f.name] ?? ""}
+                    placeholder={
+                      f.secret && connection?.secretLast4
+                        ? `•••• ${connection.secretLast4}`
+                        : f.placeholder
+                    }
+                    onChange={(e) =>
+                      setValues((v) => ({ ...v, [f.name]: e.target.value }))
+                    }
+                  />
+                  {f.help && <p className="text-xs text-text-3">{f.help}</p>}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="outline" onClick={() => submit("test")} disabled={busy}>
+                Probar
+              </Button>
+              <Button onClick={() => submit("save")} disabled={busy}>
+                {connection ? "Actualizar" : "Conectar"}
+              </Button>
+              {connection && (
+                <button
+                  type="button"
+                  onClick={disconnect}
+                  disabled={busy}
+                  className="text-sm text-text-3 hover:text-foreground"
+                >
+                  Desconectar
+                </button>
+              )}
+              {message && (
+                <span
+                  className={
+                    message.kind === "ok"
+                      ? "text-sm text-brand-text"
+                      : "text-sm text-destructive"
+                  }
+                >
+                  {message.text}
+                </span>
+              )}
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   );

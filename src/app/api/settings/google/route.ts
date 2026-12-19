@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import { googleConnector } from "@/server/agenda/connectors/google";
+import { googleOAuthConfig } from "@/server/agenda/connectors/google-oauth";
 import {
   deleteGoogleCredentials,
   getGoogleCredentials,
@@ -20,12 +21,13 @@ export const GET = withAuth(async (session, req: Request) => {
   const scope = await resolveCredentialScope(session, requestedAgendaId);
   if (!scope.ok) return scope.response;
 
+  const oauthAvailable = googleOAuthConfig().configured;
   const creds = await getGoogleCredentials(session.organizationId, {
     agendaId: scope.agendaId,
     exact: true,
   });
   if (!creds) {
-    if (!scope.agendaId) return Response.json({ connection: null });
+    if (!scope.agendaId) return Response.json({ connection: null, oauthAvailable });
     const clinicCreds = await getGoogleCredentials(session.organizationId, {
       agendaId: null,
       exact: true,
@@ -33,6 +35,7 @@ export const GET = withAuth(async (session, req: Request) => {
     return Response.json({
       connection: null,
       inherited: Boolean(clinicCreds),
+      oauthAvailable,
     });
   }
   return Response.json({
@@ -42,6 +45,7 @@ export const GET = withAuth(async (session, req: Request) => {
       fields: { clientId: creds.clientId, calendarId: creds.calendarId },
     },
     ...(scope.agendaId ? { inherited: false } : {}),
+    oauthAvailable,
   });
 });
 
